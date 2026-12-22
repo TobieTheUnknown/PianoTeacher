@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import {
     flattenSongMeasures,
     renderMeasure,
-    resolveSheetTheme,
     splitIntoLines,
     suggestUpperOctaveShift,
     suggestLowerOctaveShift,
@@ -50,41 +49,8 @@ const TOOLBAR_PILL = {
     boxSizing: 'border-box',
 };
 
-/**
- * Resolve the canvas colour palette from the live CSS theme tokens so the
- * engraving follows the theme editor (accent + hand-colour presets). Re-resolves
- * when the theme/accent/hands data-attributes change on <html>.
- */
-function useSheetTheme() {
-    const resolveDeskTheme = () => ({
-        ...resolveSheetTheme(typeof document !== 'undefined' ? document.documentElement : null),
-        staffLine: 'rgba(32, 36, 43, 0.38)',
-        ledger: 'rgba(32, 36, 43, 0.62)',
-        clef: '#24272d',
-        keySig: '#343941',
-        bracket: 'rgba(32, 36, 43, 0.58)',
-        bar: 'rgba(32, 36, 43, 0.48)',
-        measureNum: '#6d655b',
-    });
-    const [theme, setTheme] = useState(resolveDeskTheme);
-    useEffect(() => {
-        if (typeof document === 'undefined') return;
-        const root = document.documentElement;
-        const update = () => setTheme(resolveDeskTheme());
-        update();
-        const mo = new MutationObserver(update);
-        mo.observe(root, {
-            attributes: true,
-            attributeFilter: ['data-theme', 'data-accent', 'data-hands'],
-        });
-        return () => mo.disconnect();
-    }, []);
-    return theme;
-}
-
 export function SheetMusicLearning({ song: storedSong, isMobile = false }) {
     const song = useMemo(() => withChromaticSpelling(storedSong), [storedSong]);
-    const sheetTheme = useSheetTheme();
     const beatsPerMeasure = quarterNotesPerMeasure(song?.timeSignature);
     const measures = useMemo(
         () => flattenSongMeasures(song, beatsPerMeasure),
@@ -585,7 +551,6 @@ export function SheetMusicLearning({ song: storedSong, isMobile = false }) {
                                 currentMeasure={system.items.some((item) => item.number === currentMeasure) ? currentMeasure : 0}
                                 isPlaying={playing || previewPlaying}
                                 playheadRef={playheadRef}
-                                sheetTheme={sheetTheme}
                                 showDetails={showDetails}
                                 onMeasureClick={handleMeasureClick}
                             />
@@ -703,7 +668,7 @@ const EMPTY_STAFF = { chords: [], beams: [], rests: [], tuplets: [] };
 const SystemMeasure = React.memo(function SystemMeasure({
     item, layout, width, area, previous, next, headerWidth, showClefs, showTimeSig, finalBar, beatsPerMeasure,
     upperShift, lowerShift, keySig, timeSignature, handMode, isCurrent, isPlaying, playheadRef,
-    sheetTheme, showDetails, onMeasureClick,
+    showDetails, onMeasureClick,
 }) {
     const canvasRef = useRef(null);
     const { height, lineSpacing, upperY, lowerY } = layout;
@@ -728,13 +693,12 @@ const SystemMeasure = React.memo(function SystemMeasure({
             showClefs, showTimeSig, headerWidth, finalBar,
             upperOctaveShift: upperShift,
             lowerOctaveShift: lowerShift,
-            theme: sheetTheme,
             showStems: showDetails,
             previous, next,
         });
     }, [
         item, layout, width, previous, next, height, headerWidth, showClefs, showTimeSig, finalBar, beatsPerMeasure,
-        upperShift, lowerShift, keySig, timeSignature, handMode, sheetTheme, showDetails,
+        upperShift, lowerShift, keySig, timeSignature, handMode, showDetails,
     ]);
 
     return (

@@ -24,7 +24,7 @@
 
 Piano Teacher vous aide à apprendre un morceau **petit bout par petit bout**. Vous lui donnez un fichier MIDI (un fichier qui contient les notes du morceau), et l'app le découpe en phrases et en mesures, puis **met un nom sur ce que vous jouez** : l'accord, le motif qui se répète, la basse qui tient. On retient mieux ce qu'on sait nommer.
 
-La main droite est en bleu, la main gauche en rose, partout dans l'app.
+La main droite est en bleu, la main gauche en rose, dans Coach, Live et l'éditeur.
 
 ## Trois façons de travailler
 

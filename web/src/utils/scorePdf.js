@@ -21,8 +21,7 @@ const FOOTER = 34;
 const SYSTEM_GAP = 16;
 
 const INK = {
-    melody: '#000000',
-    chords: '#000000',
+    note: '#000000',
     staffLine: '#555555',
     ledger: '#555555',
     clef: '#000000',
