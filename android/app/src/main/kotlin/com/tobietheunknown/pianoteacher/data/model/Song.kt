@@ -4,6 +4,7 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 
 import com.tobietheunknown.pianoteacher.utils.Meter
+import com.tobietheunknown.pianoteacher.utils.withHandSeparatorsApplied
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
@@ -31,7 +32,8 @@ data class Phrase(
     val name: String,
     val length: Int,         // in measures
     val tracks: Tracks = Tracks(),
-    val handSeparators: List<HandSeparator> = emptyList()
+    val handSeparators: List<HandSeparator> = emptyList(),
+    val handSeparatorsApplied: Boolean = false, // the tracks already follow the separators
 )
 
 @Serializable
@@ -114,5 +116,5 @@ fun SongEntity.toDomain() = Song(
     phrases = Json.decodeFromString(ListSerializer(Phrase.serializer()), phrasesJson),
     highlightedMeasures = Json.decodeFromString(ListSerializer(Int.serializer()), highlightedMeasures),
     createdAt = createdAt
-)
+).withHandSeparatorsApplied()
 

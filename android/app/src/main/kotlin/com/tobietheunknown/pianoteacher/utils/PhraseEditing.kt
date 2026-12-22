@@ -2,6 +2,7 @@ package com.tobietheunknown.pianoteacher.utils
 
 import com.tobietheunknown.pianoteacher.data.model.*
 import java.util.UUID
+import kotlin.math.floor
 
 fun splitPhraseAtMeasure(
     phrase: Phrase,
@@ -41,6 +42,7 @@ fun mergePhrases(previous: Phrase, current: Phrase, unitsPerMeasure: Double): Ph
     val offset = previous.length * unitsPerMeasure
     return previous.copy(
         length = previous.length + current.length,
+        handSeparatorsApplied = previous.handSeparatorsApplied || current.handSeparatorsApplied,
         tracks = Tracks(
             previous.tracks.melody + current.tracks.melody.map { it.copy(startTime = it.startTime + offset) },
             previous.tracks.chords + current.tracks.chords.map { it.copy(startTime = it.startTime + offset) },
@@ -49,4 +51,24 @@ fun mergePhrases(previous: Phrase, current: Phrase, unitsPerMeasure: Double): Ph
             it.copy(fromMeasure = it.fromMeasure + previous.length)
         },
     )
+}
+
+/**
+ * Songs from older web versions only carry the MG/MD lines: give each note above
+ * its line to the right hand and the others to the left. Newer songs come with
+ * the notes already in the right track, including corrections made by hand.
+ */
+fun Song.withHandSeparatorsApplied(): Song {
+    if (phrases.none { it.handSeparators.isNotEmpty() && !it.handSeparatorsApplied }) return this
+    return copy(phrases = phrases.map { phrase ->
+        if (phrase.handSeparators.isEmpty() || phrase.handSeparatorsApplied) return@map phrase
+        fun isRight(note: NoteEvent, current: Boolean): Boolean {
+            val measure = floor((note.startTime + 1e-9) / beatsPerMeasure).toInt()
+            val line = phrase.handSeparators.filter { it.fromMeasure <= measure }.maxByOrNull { it.fromMeasure }
+            return if (line == null) current else note.pitch > line.pitch
+        }
+        val hands = phrase.tracks.melody.map { it to isRight(it, true) } + phrase.tracks.chords.map { it to isRight(it, false) }
+        fun hand(right: Boolean) = hands.filter { it.second == right }.map { it.first }.sortedBy { it.startTime }
+        phrase.copy(tracks = Tracks(hand(true), hand(false)), handSeparatorsApplied = true)
+    })
 }

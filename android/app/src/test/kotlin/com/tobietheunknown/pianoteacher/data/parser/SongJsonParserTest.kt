@@ -1,5 +1,7 @@
 package com.tobietheunknown.pianoteacher.data.parser
 
+import com.tobietheunknown.pianoteacher.data.model.toDomain
+import com.tobietheunknown.pianoteacher.data.model.toEntity
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -26,5 +28,17 @@ class SongJsonParserTest {
         assertTrue(SongJsonParser.parse(legacy.replace("\"denominator\":8", "\"denominator\":0")).isFailure)
         assertTrue(SongJsonParser.parse(legacy.replace("\"duration\":0.5", "\"duration\":-1")).isFailure)
         assertTrue(SongJsonParser.parseLibrary("[$legacy,{}]").isFailure)
+    }
+
+    @Test fun handSeparatorsDecideTheHandsUnlessTheWebAlreadyAppliedThem() {
+        val crossed = legacy.replace("E#4", "C3").replace("Cb3", "C5")
+        val phrase = SongJsonParser.parse(crossed).getOrThrow().phrases[0]
+        assertEquals(listOf(72), phrase.tracks.melody.map { it.pitch })
+        assertEquals(listOf(48), phrase.tracks.chords.map { it.pitch })
+        val applied = crossed.replace("\"handSeparators\":[", "\"handSeparatorsApplied\":true,\"handSeparators\":[{\"fromMeasure\":1,\"pitch\":null},")
+        val kept = SongJsonParser.parse(applied).getOrThrow()
+        assertEquals(listOf(48), kept.phrases[0].tracks.melody.map { it.pitch })
+        assertEquals(1, kept.phrases[0].handSeparators.size)
+        assertEquals(kept, kept.toEntity().toDomain())
     }
 }

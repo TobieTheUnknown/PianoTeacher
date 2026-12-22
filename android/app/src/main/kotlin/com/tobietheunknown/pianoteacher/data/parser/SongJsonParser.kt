@@ -1,6 +1,7 @@
 package com.tobietheunknown.pianoteacher.data.parser
 
 import com.tobietheunknown.pianoteacher.data.model.Song
+import com.tobietheunknown.pianoteacher.utils.withHandSeparatorsApplied
 import kotlinx.serialization.json.*
 import java.util.UUID
 
@@ -60,7 +61,7 @@ object SongJsonParser {
                 }
             }
             phrase["handSeparators"]?.let { separators ->
-                phrase["handSeparators"] = JsonArray(separators.jsonArray.map { separator ->
+                phrase["handSeparators"] = JsonArray(separators.jsonArray.filter { it.jsonObject["pitch"] !is JsonNull }.map { separator ->
                     JsonObject(separator.jsonObject.toMutableMap().apply { this["pitch"] = pitch(getValue("pitch")) })
                 })
             }
@@ -79,6 +80,6 @@ object SongJsonParser {
                 }
             }
         }
-        return song
+        return song.withHandSeparatorsApplied()
     }
 }

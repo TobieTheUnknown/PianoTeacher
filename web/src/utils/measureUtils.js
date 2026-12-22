@@ -1,4 +1,3 @@
-import { getMidiNumber } from '../models/song.js';
 import { quarterNotesPerMeasure } from './timing.js';
 import { groupNotes, sortNotes } from './noteTiming.js';
 
@@ -12,31 +11,7 @@ export function getMeasuresFromPhrase(phrase, timeSignature = { numerator: 4, de
     const displayBeatsPerMeasure = typeof timeSignature === 'number' ? timeSignature : timeSignature.numerator;
     const UNITS_PER_MEASURE = typeof timeSignature === 'number' ? timeSignature : quarterNotesPerMeasure(timeSignature);
 
-    const getSeparatorForMeasure = (measureIndex) => {
-        const handSeparators = phrase.handSeparators || [];
-        if (handSeparators.length === 0) return null;
-        const applicable = handSeparators
-            .filter(s => s.fromMeasure <= measureIndex)
-            .sort((a, b) => b.fromMeasure - a.fromMeasure);
-        return applicable[0] || null;
-    };
-
-    const splitNotesByHand = (notes, separatorPitch) => {
-        if (separatorPitch === null || separatorPitch === undefined) {
-            return {
-                rightHand: notes.filter(n => n.trackName === 'melody'),
-                leftHand: notes.filter(n => n.trackName === 'chords')
-            };
-        }
-        const separator = getMidiNumber(separatorPitch);
-        return {
-            rightHand: notes.filter(n => getMidiNumber(n.pitch) > separator),
-            leftHand: notes.filter(n => getMidiNumber(n.pitch) <= separator)
-        };
-    };
-
-    // Reading order matters: tracks can be merged or split again by a hand
-    // separator, and files list chord notes in any order.
+    // Reading order matters: files list chord notes in any order.
     const allNotes = sortNotes([
         ...phrase.tracks.melody.map(n => ({ ...n, trackName: 'melody' })),
         ...phrase.tracks.chords.map(n => ({ ...n, trackName: 'chords' }))
@@ -47,11 +22,9 @@ export function getMeasuresFromPhrase(phrase, timeSignature = { numerator: 4, de
     for (let i = 0; i < phrase.length; i++) {
         const measureStart = i * UNITS_PER_MEASURE;
         const measuresNotes = buckets[i];
-        const separator = getSeparatorForMeasure(i);
-        const { rightHand, leftHand } = splitNotesByHand(measuresNotes, separator?.pitch);
         measures.push({
-            melody: rightHand,
-            chords: leftHand,
+            melody: measuresNotes.filter(n => n.trackName === 'melody'),
+            chords: measuresNotes.filter(n => n.trackName === 'chords'),
             measureIndex: i,
             measureStartUnits: measureStart,
             beatsPerMeasure: displayBeatsPerMeasure, // visual time signature

@@ -1,10 +1,5 @@
 import { createPhrase } from '../models/song.js';
-
-function separatorAt(separators, measure) {
-    return [...(separators || [])]
-        .filter(separator => separator.fromMeasure <= measure)
-        .sort((a, b) => b.fromMeasure - a.fromMeasure)[0] || null;
-}
+import { separatorAt } from './handSeparators.js';
 
 export function splitPhraseAtMeasure(phrase, splitMeasure, unitsPerMeasure, newName) {
     if (!Number.isInteger(splitMeasure) || splitMeasure <= 0 || splitMeasure >= phrase.length ||
@@ -31,6 +26,7 @@ export function splitPhraseAtMeasure(phrase, splitMeasure, unitsPerMeasure, newN
     const after = createPhrase(newName, phrase.length - splitMeasure);
     after.tracks = { melody: melody.after, chords: chords.after };
     after.handSeparators = afterSeparators;
+    if (phrase.handSeparatorsApplied) after.handSeparatorsApplied = true;
     return [
         {
             ...phrase,
@@ -48,8 +44,14 @@ export function mergePhrases(previous, current, unitsPerMeasure) {
         ...separator,
         fromMeasure: separator.fromMeasure + previous.length,
     }));
+    // The last line of the first phrase must not run on into the second one.
+    const running = separatorAt(previous.handSeparators, previous.length)?.pitch ?? null;
+    if (running !== null && !shiftedSeparators.some(s => s.fromMeasure === previous.length)) {
+        shiftedSeparators.unshift({ fromMeasure: previous.length, pitch: null });
+    }
     return {
         ...previous,
+        ...(previous.handSeparatorsApplied || current.handSeparatorsApplied ? { handSeparatorsApplied: true } : {}),
         // Phrase length is authored structure, including intentional trailing silence.
         length: previous.length + current.length,
         tracks: {

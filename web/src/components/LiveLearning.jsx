@@ -2,6 +2,7 @@ import React, { useMemo, useState, useCallback, useEffect, useRef } from 'react'
 import { getFrenchNoteName, getFrenchKeyName } from '../models/song';
 import { analyzeSong } from '../utils/analyzeSong.js';
 import { quarterNotesPerMeasure } from '../utils/timing.js';
+import { notesInPlaybackRange } from '../utils/playbackRange.js';
 import { withChromaticSpelling } from '../utils/sheetMusic.js';
 import { audioEngine } from '../services/AudioEngine';
 import { useDeviceContext } from '../hooks/useDeviceContext';
@@ -554,115 +555,108 @@ export function LiveLearning({ song: storedSong, onToggleHighlight }) {
         }, measureDurationMs);
     }, [currentBPM]);
 
+    // Read by every pass of a loop, so that a change made while it plays
+    // applies from the next pass.
+    const playbackRef = useRef(null);
+    useEffect(() => {
+        playbackRef.current = {
+            combinedPhrase, isLooping, loopConfig, playbackHand, currentBPM, isMetronomeOn, metronomeSubdivision,
+            totalMeasures: analysis?.totalMeasures ?? 0,
+        };
+    });
+
     const startPlaybackTracking = useCallback((startMeasure, endMeasure) => {
-        // Clear any existing interval
         if (playbackIntervalRef.current) clearInterval(playbackIntervalRef.current);
 
+        playingMeasureRef.current = startMeasure;
         setPlayingMeasure(startMeasure);
+        setFocusedMeasure(startMeasure);
 
-        // Use the 4-units-per-measure data convention for tracking.
-        const UNITS_PER_MEASURE = quarterNotesPerMeasure(song.timeSignature);
+        const unitsPerMeasure = quarterNotesPerMeasure(song.timeSignature);
         playbackIntervalRef.current = setInterval(() => {
-            // Use getMusicSeconds (Transport.seconds - preroll) so the
-            // tracked measure ignores the count-in bar when metronome is on.
-            const musicSeconds = audioEngine.getMusicSeconds();
-            if (musicSeconds <= 0) return; // Preroll or not started yet
-            const beatsPerSecond = currentBPM / 60;
-            const currentBeat = musicSeconds * beatsPerSecond + (startMeasure - 1) * UNITS_PER_MEASURE;
-            const currentMsr = Math.floor(currentBeat / UNITS_PER_MEASURE) + 1;
-
-            if (currentMsr > endMeasure) {
-                // End of playback
-                if (playbackIntervalRef.current) clearInterval(playbackIntervalRef.current);
-                playingMeasureRef.current = -1;
-                setPlayingMeasure(-1);
-                setIsPlaying(false);
-                audioEngine.stop();
-                audioEngine.stopMetronome();
-                return;
-            }
-
+            // Negative during the count-in bar when the metronome is on.
+            const beats = audioEngine.getMusicBeats();
+            if (beats <= 0) return;
+            // The audio engine ends the range itself.
+            const currentMsr = Math.min(endMeasure, startMeasure + Math.floor(beats / unitsPerMeasure));
             if (currentMsr !== playingMeasureRef.current) {
                 playingMeasureRef.current = currentMsr;
                 setPlayingMeasure(currentMsr);
                 setFocusedMeasure(currentMsr);
             }
-        }, 200);
-    }, [currentBPM, song.timeSignature]);
+        }, 100);
+    }, [song.timeSignature]);
 
     const handlePlayPause = useCallback(async () => {
-        // During the preview of a tapped measure, play goes on from that measure.
-        if (isPlaying && !isPreviewing) {
-            audioEngine.stop();
-            audioEngine.stopMetronome();
+        const finish = () => {
             if (playbackIntervalRef.current) clearInterval(playbackIntervalRef.current);
             setIsPlaying(false);
             setPlayingMeasure(-1);
             playingMeasureRef.current = -1;
-        } else {
-            if (!combinedPhrase || !analysis) return;
-            await audioEngine.initialize();
-
-            let endMeasure = analysis.totalMeasures;
-            let effectiveStartMeasure = focusedMeasure;
-
-            if (isLooping && loopConfig) {
-                endMeasure = loopConfig.endMeasure;
-                // A measure outside the loop cannot start it.
-                const inLoop = focusedMeasure >= loopConfig.startMeasure && focusedMeasure <= loopConfig.endMeasure;
-                effectiveStartMeasure = inLoop ? focusedMeasure : loopConfig.startMeasure;
-            }
-
-            const startPositionBeats = (effectiveStartMeasure - 1) * quarterNotesPerMeasure(song.timeSignature);
-
-            // Build a filtered phrase if hand selection is not 'both'
-            let phraseToPlay = combinedPhrase;
-            if (playbackHand === 'right') {
-                phraseToPlay = { ...combinedPhrase, tracks: { melody: combinedPhrase.tracks.melody, chords: [] } };
-            } else if (playbackHand === 'left') {
-                phraseToPlay = { ...combinedPhrase, tracks: { melody: [], chords: combinedPhrase.tracks.chords } };
-            }
-
-            const doPlay = () => {
-                // Start the running metronome BEFORE playPhrase so it ticks
-                // through both the preroll and the music when enabled.
-                if (isMetronomeOn) {
-                    audioEngine.startMetronome(currentBPM, metronomeSubdivision || 'quarter');
-                }
-                audioEngine.playPhrase(
-                    phraseToPlay,
-                    currentBPM,
-                    startPositionBeats,
-                    true, // stopAtEnd
-                    () => {
-                        setIsPlaying(false);
-                        playingMeasureRef.current = -1;
-                        setPlayingMeasure(-1);
-                        if (playbackIntervalRef.current) clearInterval(playbackIntervalRef.current);
-                    },
-                    quarterNotesPerMeasure(song.timeSignature),
-                    { preroll: isMetronomeOn },
-                );
-                setIsPreviewing(false);
-                setIsPlaying(true);
-                setFocusedMeasure(effectiveStartMeasure);
-                startPlaybackTracking(effectiveStartMeasure, endMeasure);
-            };
-
-            // Preroll is now handled by audioEngine.playPhrase when
-            // metronome is on — see AudioEngine.playPhrase. The phrase
-            // scheduling already offsets notes after the preroll, so we
-            // just start tracking immediately. The `startPlaybackTracking`
-            // loop reads getMusicSeconds() which returns negative during
-            // the preroll, keeping the focused measure visually correct.
-            doPlay();
+        };
+        // During the preview of a tapped measure, play goes on from that measure.
+        if (isPlaying && !isPreviewing) {
+            audioEngine.stop();
+            finish();
+            return;
         }
-    }, [isPlaying, isPreviewing, combinedPhrase, analysis, focusedMeasure, playbackHand, currentBPM, isLooping, loopConfig, isMetronomeOn, metronomeSubdivision, startPlaybackTracking, song.timeSignature]);
+        if (!combinedPhrase || !analysis) return;
+        await audioEngine.initialize();
+
+        const unitsPerMeasure = quarterNotesPerMeasure(song.timeSignature);
+        const loopBounds = () => {
+            const { loopConfig: range, totalMeasures } = playbackRef.current;
+            if (!range) return [1, totalMeasures];
+            const from = Math.max(1, Math.min(range.startMeasure, totalMeasures));
+            return [from, Math.max(from, Math.min(range.endMeasure, totalMeasures))];
+        };
+
+        const playRange = (startMeasure, endMeasure, preroll) => {
+            const now = playbackRef.current;
+            const slice = (track, muted) => (muted ? [] : notesInPlaybackRange(
+                now.combinedPhrase.tracks[track], (startMeasure - 1) * unitsPerMeasure, endMeasure * unitsPerMeasure));
+            // Ending a range also stops the metronome: restart it on every pass.
+            if (now.isMetronomeOn) audioEngine.startMetronome(now.currentBPM, now.metronomeSubdivision || 'quarter');
+            audioEngine.playPhrase(
+                {
+                    tracks: {
+                        melody: slice('melody', now.playbackHand === 'left'),
+                        chords: slice('chords', now.playbackHand === 'right'),
+                    },
+                    length: endMeasure - startMeasure + 1,
+                },
+                now.currentBPM,
+                0,
+                true, // stopAtEnd
+                () => {
+                    if (playbackRef.current.isLooping) playRange(...loopBounds(), false);
+                    else finish();
+                },
+                unitsPerMeasure,
+                { preroll: preroll && now.isMetronomeOn },
+            );
+            startPlaybackTracking(startMeasure, endMeasure);
+        };
+
+        let start = focusedMeasure;
+        let end = analysis.totalMeasures;
+        if (isLooping) {
+            const [from, to] = loopBounds();
+            // A measure outside the loop cannot start it.
+            if (start < from || start > to) start = from;
+            end = to;
+        }
+        setIsPreviewing(false);
+        setIsPlaying(true);
+        playRange(start, end, true);
+    }, [isPlaying, isPreviewing, combinedPhrase, analysis, focusedMeasure, isLooping, startPlaybackTracking, song.timeSignature]);
 
     // Cleanup on unmount
     useEffect(() => {
         return () => {
             if (playbackIntervalRef.current) clearInterval(playbackIntervalRef.current);
+            // A loop would otherwise go on after leaving the page.
+            audioEngine.stop();
         };
     }, []);
 

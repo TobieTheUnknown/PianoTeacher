@@ -4,18 +4,16 @@ import React, { useState, useEffect, useRef } from 'react';
 import { PianoRoll } from './PianoRoll';
 import { audioEngine } from '../services/AudioEngine';
 import { parseMidiFile } from '../services/MidiService';
-import { getFrenchNoteName, normalizeKeySignature } from '../models/song';
+import { normalizeKeySignature } from '../models/song';
 import { MobileHeader } from './MobileHeader';
 import { PlaybackDock } from './PlaybackDock';
 import { ImportExportDialog } from './editor/ImportExportDialog';
 
 
-export function SongEditor({ song, onUpdateMetadata, onImportSong, onSaveSong, onAddPhrase, onSplitPhrase, onMergePhraseWithPrevious, onRenamePhrasesInOrder, addNoteToPhrase, removeNoteFromPhrase, onUpdateNote, onReorderPhrases, readOnly = false, isMobile = false }) {
+export function SongEditor({ song, onUpdateMetadata, onImportSong, onSaveSong, onAddPhrase, onSplitPhrase, onMergePhraseWithPrevious, onRenamePhrasesInOrder, addNoteToPhrase, removeNoteFromPhrase, onUpdateNote, onUpdateHandSeparators, onReorderPhrases, readOnly = false, isMobile = false }) {
     const [isImporting, setIsImporting] = useState(false);
     const [isMetaExpanded, setIsMetaExpanded] = useState(false);
     const [splitMode, setSplitMode] = useState(null);
-    const [isSplitModeActive, setIsSplitModeActive] = useState(false);
-    const [splitThreshold, setSplitThreshold] = useState(60);
     const [splitTime, setSplitTime] = useState('');
     const [isBatchSplit, setIsBatchSplit] = useState(false);
     const [showImportExportModal, setShowImportExportModal] = useState(false);
@@ -891,63 +889,9 @@ export function SongEditor({ song, onUpdateMetadata, onImportSong, onSaveSong, o
                                 onCancelSplit={handleCancelSplit}
                                 isCurrentlyPlaying={playingPhraseId === phrase.id}
                                 readOnly={readOnly}
-                                splitThresholdMode={isSplitModeActive}
-                                splitThreshold={splitThreshold}
-                                onSplitThresholdChange={setSplitThreshold}
+                                onUpdateHandSeparators={readOnly ? null : onUpdateHandSeparators}
                             />
                         </div>
-                        {/* Split threshold (mobile only) */}
-                        {isMobile && onUpdateNote && (
-                            <div style={{ marginTop: '0.5rem', display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                                <button
-                                    onClick={() => setIsSplitModeActive(v => !v)}
-                                    style={{
-                                        padding: '0.35rem 0.75rem',
-                                        fontSize: '0.8rem',
-                                        background: isSplitModeActive ? 'var(--accent-primary)' : 'var(--bg-elevated)',
-                                        color: isSplitModeActive ? 'white' : 'var(--text-primary)',
-                                        border: '1px solid var(--border-color)',
-                                        borderRadius: 'var(--radius-md)',
-                                        cursor: 'pointer',
-                                        fontWeight: '500'
-                                    }}
-                                >
-                                    {isSplitModeActive
-                                        ? `Seuil : ${getFrenchNoteName(splitThreshold)} (${splitThreshold})`
-                                        : '✂ Seuil MG/MD'}
-                                </button>
-                                {isSplitModeActive && (
-                                    <button
-                                        onClick={() => {
-                                            const allNotes = [
-                                                ...phrase.tracks.melody.map(n => ({ ...n, currentTrack: 'melody' })),
-                                                ...phrase.tracks.chords.map(n => ({ ...n, currentTrack: 'chords' }))
-                                            ];
-                                            allNotes.forEach(note => {
-                                                const midiPitch = typeof note.pitch === 'number' ? note.pitch : note.pitch;
-                                                const targetTrack = midiPitch >= splitThreshold ? 'melody' : 'chords';
-                                                if (targetTrack !== note.currentTrack) {
-                                                    onUpdateNote(phrase.id, note.currentTrack, note.id, { track: targetTrack });
-                                                }
-                                            });
-                                            setIsSplitModeActive(false);
-                                        }}
-                                        style={{
-                                            padding: '0.35rem 0.75rem',
-                                            fontSize: '0.8rem',
-                                            background: 'var(--accent-secondary)',
-                                            color: 'white',
-                                            border: 'none',
-                                            borderRadius: 'var(--radius-md)',
-                                            cursor: 'pointer',
-                                            fontWeight: '500'
-                                        }}
-                                    >
-                                        Appliquer
-                                    </button>
-                                )}
-                            </div>
-                        )}
                     </div>
                 ))}
             </div>

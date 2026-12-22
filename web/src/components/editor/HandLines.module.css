@@ -1,0 +1,74 @@
+.button {
+    background: var(--bg-elevated);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-light);
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--radius-md);
+    font-size: 0.875rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.active {
+    background: var(--accent-primary);
+    color: white;
+}
+
+.panel {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.8125rem;
+}
+
+.hint {
+    flex-basis: 100%;
+    color: var(--text-secondary);
+}
+
+.chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.25rem 0.25rem 0.25rem 0.75rem;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-md);
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+}
+
+.chip button {
+    min-width: 32px;
+    min-height: 32px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.chip button:disabled {
+    opacity: 0.3;
+    cursor: default;
+}
+
+.line {
+    position: absolute;
+    height: 0;
+    border-top: 3px dashed #fbbf24;
+    filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.8));
+    pointer-events: none;
+    z-index: 15;
+}
+
+.preview {
+    opacity: 0.6;
+}
+
+.surface {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    cursor: row-resize;
+}

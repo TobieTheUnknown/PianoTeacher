@@ -32,7 +32,7 @@ export const createPhrase = (name = 'Phrase A', length = 4) => ({
         melody: [], // Right hand: Array of NoteEvents
         chords: [], // Left hand: Array of NoteEvents
     },
-    handSeparators: [] // Array of { fromMeasure: number, pitch: string } for manual MG/MD separation
+    handSeparators: [] // Array of { fromMeasure, pitch }: MG/MD lines, see utils/handSeparators.js
 });
 
 export const createNoteEvent = (pitch, startTime, duration) => ({
