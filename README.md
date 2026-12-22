@@ -57,10 +57,8 @@ Les notes tombent vers le clavier, au rythme de la musique. Branchez votre piano
 | | Comment faire |
 |---|---|
 | **Dans le navigateur** | Rien à installer : [ouvrez l'app](https://tobietheunknown.github.io/PianoTeacher/app/). Quelques morceaux vous y attendent déjà. |
-| **Sur Mac** (puce Apple) | [Téléchargez l'app](https://github.com/TobieTheUnknown/PianoTeacher/releases/latest/download/PianoTeacher-macOS.zip), ouvrez le fichier, puis glissez l'app dans Applications. La première fois : clic droit, puis Ouvrir. |
+| **Sur Mac** (puce Apple) | [Téléchargez l'app](https://github.com/TobieTheUnknown/PianoTeacher/releases/latest/download/PianoTeacher-macOS.zip), ouvrez le fichier, puis glissez l'app dans Applications. La première fois, le Mac bloque l'ouverture : allez dans Réglages Système, Confidentialité et sécurité, puis cliquez sur « Ouvrir quand même ». |
 | **Sur Android** | [Téléchargez l'app](https://github.com/TobieTheUnknown/PianoTeacher/releases/latest/download/PianoTeacher-Android.apk) sur votre appareil, puis ouvrez le fichier. Android vous demandera d'autoriser l'installation. |
-
-La version dans le navigateur est la plus à jour. Celles pour Mac et Android peuvent avoir un peu de retard.
 
 Vos morceaux restent sur votre appareil. Ils ne passent pas tout seuls de l'un à l'autre.
 
