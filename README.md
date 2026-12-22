@@ -17,70 +17,60 @@
 ---
 
 <p align="center">
-  <img src="landing/assets/shot-hero.png" width="720" alt="Vue Apprentissage" />
+  <img src="landing/assets/shot-hero.png" width="720" alt="Le mode Coach" />
 </p>
 
 ## Qu'est-ce que c'est ?
 
-Piano Teacher découpe vos morceaux MIDI en **phrases et mesures**, les analyse, et **nomme ce que vous jouez** : un accompagnement répété devient un *Ostinato Do*, une basse tenue une *Pédale Ré · 8va*, chaque mesure affiche son **degré harmonique** (i, iv, VI…) en filigrane. On retient mieux ce qu'on sait nommer.
+Piano Teacher vous aide à apprendre un morceau **petit bout par petit bout**. Vous lui donnez un fichier MIDI (un fichier qui contient les notes du morceau), et l'app le découpe en phrases et en mesures, puis **met un nom sur ce que vous jouez** : l'accord, le motif qui se répète, la basse qui tient. On retient mieux ce qu'on sait nommer.
 
-## Les trois modes
+La main droite est en bleu, la main gauche en rose, partout dans l'app.
 
-| Mode | Ce qu'il fait |
-|---|---|
-| **Apprentissage** | Cartes mesure par mesure : badges de motifs (ostinato, pédale), notes groupées par cycle, harmonie et degré, clavier repère |
-| **Partition** | Gravure lisible : armure, chiffrage de mesure, ligatures des croches/doubles, altérations enharmoniques justes selon la tonalité (Mib, pas Ré#, en Do mineur) |
-| **LivePlay** | Notes tombantes synchronisées à l'horloge audio, latence son/image calibrable, clavier MIDI branché en USB |
+## Trois façons de travailler
 
-Et autour : un **export PDF** de la partition (A4, noir, prêt à imprimer), un **éditeur** piano-roll, une **bibliothèque** (import MIDI), un **éditeur de thèmes** complet, un métronome, des boucles de travail.
+### Coach : comprendre
+
+Une carte par mesure, avec le nom de l'accord, les motifs qui reviennent et les notes de chaque main. Un petit clavier montre où poser les doigts. Écoutez à partir de la mesure de votre choix, ou faites tourner un passage en boucle jusqu'à ce qu'il rentre.
+
+### Partition : lire
+
+Une vraie partition, claire et aérée, avec les deux mains. Affichez **1, 2 ou 4 mesures par ligne**, ou laissez l'app choisir. Vous pouvez aussi l'**enregistrer en PDF**, en noir sur blanc, prête à imprimer.
+
+### Live : jouer
+
+Les notes tombent vers le clavier, au rythme de la musique. Branchez votre piano numérique et l'app suit ce que vous jouez. Elle peut même attendre que vous trouviez la bonne note avant de continuer.
 
 <p align="center">
-  <img src="landing/assets/shot-partition.png" width="49%" alt="Partition" />
-  <img src="landing/assets/shot-liveplay.png" width="49%" alt="LivePlay" />
+  <img src="landing/assets/shot-partition.png" width="49%" alt="Le mode Partition" />
+  <img src="landing/assets/shot-liveplay.png" width="49%" alt="Le mode Live" />
 </p>
+
+## Et aussi
+
+- **Votre bibliothèque** : importez vos morceaux, ils prennent le nom du fichier.
+- **Un éditeur** pour corriger les notes. Dans la version Web, une ligne à placer sur la grille indique ce qui revient à la main gauche et à la main droite.
+- **Une main à la fois**, plus lentement, avec ou sans métronome.
+- **Vos couleurs**, à choisir dans les réglages.
 
 ## Installer
 
-| Plateforme | Comment |
+| | Comment faire |
 |---|---|
-| **Web** | Rien à installer : [ouvrir l'app](https://tobietheunknown.github.io/PianoTeacher/app/) — vos morceaux restent dans votre navigateur |
-| **Mac** (Apple Silicon) | [`PianoTeacher-macOS.zip`](https://github.com/TobieTheUnknown/PianoTeacher/releases/latest/download/PianoTeacher-macOS.zip) — dézippez, glissez dans Applications. Premier lancement : clic droit → Ouvrir (app non notarisée) |
-| **Android** | [`PianoTeacher-Android.apk`](https://github.com/TobieTheUnknown/PianoTeacher/releases/latest/download/PianoTeacher-Android.apk) — autorisez les sources inconnues puis installez |
+| **Dans le navigateur** | Rien à installer : [ouvrez l'app](https://tobietheunknown.github.io/PianoTeacher/app/). Quelques morceaux vous y attendent déjà. |
+| **Sur Mac** (puce Apple) | [Téléchargez l'app](https://github.com/TobieTheUnknown/PianoTeacher/releases/latest/download/PianoTeacher-macOS.zip), ouvrez le fichier, puis glissez l'app dans Applications. La première fois : clic droit, puis Ouvrir. |
+| **Sur Android** | [Téléchargez l'app](https://github.com/TobieTheUnknown/PianoTeacher/releases/latest/download/PianoTeacher-Android.apk) sur votre appareil, puis ouvrez le fichier. Android vous demandera d'autoriser l'installation. |
 
-## Architecture
+La version dans le navigateur est la plus à jour. Celles pour Mac et Android peuvent avoir un peu de retard.
 
-Deux applications distinctes qui partagent le même design et la même pédagogie :
+Vos morceaux restent sur votre appareil. Ils ne passent pas tout seuls de l'un à l'autre.
 
-```
-PianoTeacher/
-├── web/        React 19 + Vite + Tone.js — une seule source pour le Web, GitHub Pages et l'app desktop Tauri 2
-│   └── src-tauri/
-├── android/    App native Kotlin / Jetpack Compose (audio temps réel via Oboe)
-└── landing/    Site vitrine statique (GitHub Pages)
-```
+## À propos
 
-- **Design tokens** : `web/src/styles/tokens.css` est la source de vérité ; `android/.../ui/theme/Theme.kt` la reflète.
-- **Moteur de rendu partition** : les durées jouées sont d'abord ramenées à des durées écrites (`NoteTiming.kt`), puis `Engraving.kt` calcule hampes, ligatures, silences et retours à la ligne sans dépendre de l'écran ; `SheetMusicCanvas.kt` ne fait que dessiner. Le web suit le même découpage (`noteTiming.js`, `engraving.js`, `sheetMusic.js`). Glyphes : police Bravura (licence OFL).
-- **Export PDF** : les mêmes fonctions dessinent l'écran et le PDF, en vectoriel et sans bibliothèque ajoutée (`ScorePdf.kt` avec le `PdfDocument` d'Android ; `scorePdf.js` et `pdfCanvas.js` sur le web).
-- **Synchro** : tout le timing LivePlay est ancré sur l'horloge audio (`Tone.now()`), avec un offset audio/visuel calibrable par un assistant de taps dans les Réglages.
-- **Données** : chaque application conserve actuellement sa propre bibliothèque locale ; il n'y a pas encore de synchronisation entre Web, desktop et Android.
+Les morceaux fournis avec l'app (Departure, Other Promise, Halleluah, Laputa) sont arrangés par [@Jotabe](https://www.twitch.tv/jotabemusique).
 
-## Développer
+J'ai commencé à créer l'app, et je continuerai, en parallèle du suivi de ses cours sur [Twitch](https://www.twitch.tv/jotabemusique). Elle n'est donc pas parfaite et correspond surtout à mes usages : je ne l'ai pas testée sur des milliers de morceaux.
 
-```bash
-# Web (port 8322)
-cd web && npm install && npm run dev
-
-# App Mac
-cd web && npx tauri build --bundles app
-
-# Android (JDK 17 requis)
-cd android && JAVA_HOME=/path/to/jdk-17 ./gradlew :app:assembleDebug
-```
-
-Les morceaux de démonstration intégrés vivent dans `web/public/demo/` (Departure, Other Promise, Halleluah, Laputa…), arrangés par [@Jotabe](https://www.twitch.tv/jotabemusique).
-
-J'ai commencé a build l'app (et je continuerai) en parallèle du suivi de ses cours sur [twitch](https://www.twitch.tv/jotabemusique), l'app n'est donc pas parfaite et correspond surtout a mes usages (je ne l'ai pas testée sur des miliers de fichiers midi).
+Envie de voir comment elle est faite ? C'est dans les [notes de développement](docs/DEVELOPPEMENT.md).
 
 ---
 
