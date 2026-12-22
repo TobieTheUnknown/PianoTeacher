@@ -193,6 +193,7 @@ test('score slicing clips sustained notes into tied bar fragments', async () => 
 
 test('real MIDI decoding preserves pickups, long songs, explicit key and single-track hands', async () => {
     const midi = new Midi();
+    midi.name = 'Piano';
     midi.header.setTempo(120);
     midi.header.timeSignatures.push({ ticks: 0, timeSignature: [6, 8] });
 
@@ -204,11 +205,30 @@ test('real MIDI decoding preserves pickups, long songs, explicit key and single-
     const { default: midiFile } = await import('midi-file');
     const raw = midiFile.parseMidi(midi.toArray());
     raw.tracks[0].unshift({ deltaTime: 0, meta: true, type: 'keySignature', key: -5, scale: 1 });
-    const song = await parseMidiFile(new File([new Uint8Array(midiFile.writeMidi(raw))], 'regression.mid'));
+    const song = await parseMidiFile(new File([new Uint8Array(midiFile.writeMidi(raw))], 'Bloody Tears.MID'));
+    assert.equal(song.title, 'Bloody Tears');
     assert.equal(song.phrases[0].length, 71);
     assert.equal(song.phrases[0].tracks.chords[0].startTime, 0.5);
     assert.equal(song.phrases[0].tracks.melody[0].startTime, 210);
     assert.deepEqual(song.key, { note: 'Bb', mode: 'minor' });
+});
+
+test('the key written in a MIDI file is kept only when the notes agree with it', async () => {
+    const { default: midiFile } = await import('midi-file');
+    const importKey = async (accidentals, pitches) => {
+        const midi = new Midi();
+        const track = midi.addTrack();
+        pitches.forEach((pitch, i) => track.addNote({ midi: pitch, ticks: i * 480, durationTicks: 480 }));
+        const raw = midiFile.parseMidi(midi.toArray());
+        raw.tracks[0].unshift({ deltaTime: 0, meta: true, type: 'keySignature', key: accidentals, scale: 0 });
+        return (await parseMidiFile(new File([new Uint8Array(midiFile.writeMidi(raw))], 'key.mid'))).key;
+    };
+    // No fa in the notes: they suggest C major, and G major fits them just as well.
+    const withoutFa = [60, 64, 67, 72, 71, 69, 67, 64, 62, 60, 64, 67, 48];
+    assert.deepEqual(await importKey(1, withoutFa), { note: 'G', mode: 'major' });
+    assert.deepEqual(await importKey(-2, [67, 70, 74, 72, 70, 69, 67, 63, 62, 67, 70, 74, 43]), { note: 'G', mode: 'minor' });
+    // A default C major does not survive notes in E flat.
+    assert.deepEqual(await importKey(0, [63, 67, 70, 75, 74, 72, 70, 68, 67, 65, 63, 58, 51]), { note: 'Eb', mode: 'major' });
 });
 
 test('metadata after tick zero does not rewrite the beginning of an imported song', async () => {

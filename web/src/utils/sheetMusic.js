@@ -942,3 +942,18 @@ export function renderMeasure(ctx, opts) {
         ctx.fillRect(width - 1, upperY, 1, bottomY - upperY);
     }
 }
+
+/**
+ * Share measures out in lines of `size` (1, 2 or 4), as [from, to) pairs. Three
+ * left over make a line of two and a line of one: a line never holds three.
+ */
+export function splitIntoLines(count, size) {
+    const lines = [];
+    for (let from = 0; from < count;) {
+        const left = Math.min(size, count - from);
+        const to = from + (left === 3 ? 2 : left);
+        lines.push([from, to]);
+        from = to;
+    }
+    return lines;
+}

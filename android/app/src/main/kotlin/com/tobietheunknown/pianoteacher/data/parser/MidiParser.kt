@@ -1,6 +1,7 @@
 package com.tobietheunknown.pianoteacher.data.parser
 
 import com.tobietheunknown.pianoteacher.data.model.*
+import com.tobietheunknown.pianoteacher.utils.songKey
 import com.tobietheunknown.pianoteacher.utils.MEASURE_EPSILON
 import java.io.InputStream
 import java.util.UUID
@@ -68,12 +69,12 @@ object MidiParser {
             id = UUID.randomUUID().toString(),
             title = title,
             artist = "",
-            key = rawMidi.keySignature ?: detectKey(allNotes),
+            key = rawMidi.keySignature ?: KeySignature(),
             tempo = tempo,
             timeSignature = timeSignature,
             phrases = phrases,
             createdAt = java.time.Instant.now().toString()
-        )
+        ).withShownKey()
     }
 
     private fun splitIntoPhrases(
@@ -124,21 +125,15 @@ object MidiParser {
         }.filter { it.tracks.melody.isNotEmpty() || it.tracks.chords.isNotEmpty() }
     }
 
-    private fun detectKey(notes: List<NoteEvent>): KeySignature {
-        if (notes.isEmpty()) return KeySignature()
-        val detected = com.tobietheunknown.pianoteacher.utils.detectKeySignature(
-            pitches = notes.map { it.pitch },
-            durations = notes.map { it.duration },
-        )
-        val names = if (detected.useFlats) {
+    /** The key as the app shows it, so that the library agrees with the score. */
+    private fun Song.withShownKey(): Song {
+        val shown = songKey(this) ?: return this
+        val names = if (shown.useFlats) {
             arrayOf("C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B")
         } else {
             arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
         }
-        return KeySignature(
-            note = names[detected.root],
-            mode = if (detected.isMinor) "minor" else "major",
-        )
+        return copy(key = KeySignature(shown.spelling ?: names[shown.root], if (shown.isMinor) "minor" else "major"))
     }
 
     private fun emptySong(title: String, tempo: Int, timeSig: TimeSignature) = Song(

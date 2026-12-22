@@ -120,6 +120,21 @@ class NoteTimingTest {
         assertNull(detectSongKey(Song(id = "s", title = "")))
     }
 
+    @Test fun writtenKeyIsShownWhenTheNotesAgree() {
+        fun key(note: String, mode: String, vararg pitches: Int) = songKey(Song(
+            id = "s", title = "", key = com.tobietheunknown.pianoteacher.data.model.KeySignature(note, mode),
+            phrases = listOf(Phrase("p", "", 4, Tracks(melody = pitches.mapIndexed { i, pitch -> note(pitch, i.toDouble(), 1.0) }))),
+        ))!!.keyName
+        // No fa in the notes: they suggest C major, and G major fits them just as well.
+        val withoutFa = intArrayOf(60, 64, 67, 72, 71, 69, 67, 64, 62, 60, 64, 67, 48)
+        assertEquals("C-major", key("C", "major", *withoutFa))
+        assertEquals("G-major", key("G", "major", *withoutFa))
+        // Files say "major" for every signature: the final bass finds the minor key.
+        assertEquals("G-minor", key("Bb", "major", 67, 70, 74, 72, 70, 69, 67, 63, 62, 67, 70, 74, 43))
+        // A default C major does not survive notes in E flat.
+        assertEquals("Eb-major", key("C", "major", 63, 67, 70, 75, 74, 72, 70, 68, 67, 65, 63, 58, 51))
+    }
+
     @Test fun lastNoteReleasedEarlyKeepsItsFullValue() {
         val written = toWrittenNotes(listOf(note(60, 0.0, 0.43), note(62, 0.5, 0.43)))
         assertEquals(0.5, written.last().note.duration, 1e-6)

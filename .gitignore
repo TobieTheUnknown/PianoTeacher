@@ -3,3 +3,6 @@ android/.gradle/
 android/.kotlin/
 android/app/build/
 android/build/
+*.keystore
+*.idsig
+.DS_Store

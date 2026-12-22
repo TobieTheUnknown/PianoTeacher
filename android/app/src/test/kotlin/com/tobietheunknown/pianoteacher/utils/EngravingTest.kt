@@ -100,13 +100,22 @@ class EngravingTest {
     @Test fun systemsContainEveryMeasureOnceAndFitTheWidth() {
         val right = (0 until 9).flatMap { hand(if (it % 3 == 0) 0.25 else 1.0, List(if (it % 3 == 0) 16 else 4) { i -> 67 + i % 5 }, it * 4.0) }
         val measures = engrave(right, emptyList(), 9)
-        for (width in listOf(20.0, 40.0, 90.0)) {
+        for (width in listOf(20.0, 40.0, 60.0, 75.0, 90.0, 200.0)) {
             val systems = breakIntoSystems(measures, width, 8.0, 5.0, 4)
             assertEquals((0..8).toList(), systems.flatMap { it.firstMeasure..it.lastMeasure })
+            assertTrue(systems.none { it.widths.size == 3 })
             systems.forEachIndexed { i, system ->
                 assertTrue(system.widths.sum() <= width - (if (i == 0) 8 else 5) + 1e-6)
             }
         }
+    }
+
+    @Test fun aChosenNumberOfMeasuresIsKeptOnEveryLine() {
+        val measures = engrave((0 until 7).flatMap { hand(0.25, List(16) { i -> 67 + i % 5 }, it * 4.0) }, emptyList(), 7)
+        fun lines(perLine: Int) = breakIntoSystems(measures, 40.0, 8.0, 5.0, perLine, exact = true).map { it.widths.size }
+        assertEquals(List(7) { 1 }, lines(1))
+        assertEquals(listOf(2, 2, 2, 1), lines(2))
+        assertEquals(listOf(4, 2, 1), lines(4))
     }
 
     @Test fun positionsFollowTime() {

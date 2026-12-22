@@ -228,6 +228,30 @@ fun detectSongKey(song: Song): KeySignature? {
 }
 
 /**
+ * Key shown for a song: the one written in the file when the notes agree with
+ * it, otherwise the one they suggest. Many programs write C major for lack of
+ * an answer, and older imports stored a rough guess. Files also tend to say
+ * "major" for every signature, so the notes choose between relative keys.
+ */
+fun songKey(song: Song): KeySignature? {
+    val written = musicKeySignatureFromStored(song.key)
+    val detected = detectSongKey(song) ?: return written
+    if (written == null || (written.root == detected.root && written.isMinor == detected.isMinor)) {
+        return (written ?: detected).copy(flatFifth = detected.flatFifth)
+    }
+    fun relativeMajor(key: KeySignature) = if (key.isMinor) (key.root + 3) % 12 else key.root
+    if (relativeMajor(written) == relativeMajor(detected)) return detected.copy(useFlats = written.useFlats)
+
+    val notes = song.phrases.flatMap { it.tracks.melody + it.tracks.chords }
+    fun outside(key: KeySignature) =
+        notes.filter { (it.pitch - relativeMajor(key)).mod(12) !in MAJOR_SCALE }.sumOf { it.duration } / notes.sumOf { it.duration }
+    if (outside(written) > outside(detected) + 0.03) return detected
+    return written.copy(flatFifth = hasFlatFifth(song, written.root))
+}
+
+private val MAJOR_SCALE = setOf(0, 2, 4, 5, 7, 9, 11)
+
+/**
  * The note between the fourth and fifth degrees has two names. A measure that
  * also holds the fourth but not the fifth resolves it downwards (a flat); the
  * opposite, upwards (a sharp). Any sign of the usual sharp wins.

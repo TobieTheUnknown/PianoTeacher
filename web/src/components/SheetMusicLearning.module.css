@@ -73,6 +73,39 @@
   background: color-mix(in srgb, var(--surface-1) 68%, transparent);
 }
 
+.perLine {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  box-sizing: border-box;
+  padding: 0 3px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-1);
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.perLine span { margin-right: 6px; }
+
+.perLine button {
+  min-width: 28px;
+  min-height: 22px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.perLine .perLineActive {
+  background: var(--accent-dim);
+  color: var(--accent-hover);
+}
+
 .viewToggle {
   min-height: 30px;
   margin-left: auto;

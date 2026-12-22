@@ -22,8 +22,7 @@ import com.tobietheunknown.pianoteacher.ui.common.PlaybackHand
 import com.tobietheunknown.pianoteacher.ui.theme.ThemePrefs
 import com.tobietheunknown.pianoteacher.ui.onboarding.OnboardingPreferences
 import com.tobietheunknown.pianoteacher.ui.settings.appPreferences
-import com.tobietheunknown.pianoteacher.utils.detectSongKey
-import com.tobietheunknown.pianoteacher.utils.musicKeySignatureFromStored
+import com.tobietheunknown.pianoteacher.utils.songKey
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
@@ -129,10 +128,7 @@ class LivePlayViewModel(
             val minPitch = ((allPitches.minOrNull() ?: 21) - 2).coerceIn(21, 108)
             val maxPitch = ((allPitches.maxOrNull() ?: 108) + 2).coerceIn(21, 108)
 
-            // Older native imports stored a low-quality major-key guess without
-            // provenance. Analyse the actual notes when possible; use the stored
-            // key only for an empty song.
-            val keySignature = detectSongKey(song) ?: musicKeySignatureFromStored(song.key)
+            val keySignature = songKey(song)
             val useFlats = keySignature?.useFlats ?: false
 
             _state.update {

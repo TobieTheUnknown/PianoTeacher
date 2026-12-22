@@ -137,14 +137,7 @@ const HarmonyBadge = React.memo(function HarmonyBadge({ harmony, keySignature })
 // The notes of one hand, in playing order. One pill per gesture: a chord is a
 // single pill read from bottom to top, "≀" marks a rolled chord. Rows follow the
 // beat, and a repeated motif is written once with ×N.
-function NoteRows({ rows, hand, displayNoteName, keySignature, showOctaves, isMobile }) {
-    // "Sol ré sol ré" may hop between octaves: name the octave when the same
-    // note name stands for different keys.
-    const pitches = new Set(rows.flatMap(row => row.groups.flatMap(group => group.notes.map(n => n.pitch))));
-    const ambiguous = new Set();
-    for (const pitch of pitches) {
-        for (const other of pitches) if (pitch !== other && (pitch - other) % 12 === 0) ambiguous.add(pitch);
-    }
+function NoteRows({ rows, hand, displayNoteName, keySignature, isMobile }) {
     const pill = {
         fontSize: isMobile ? 8.5 : 9.5, fontWeight: 600,
         padding: isMobile ? '1px 4px' : '2px 5px',
@@ -165,11 +158,6 @@ function NoteRows({ rows, hand, displayNoteName, keySignature, showOctaves, isMo
                                 <React.Fragment key={ni}>
                                     {ni > 0 && <span style={{ opacity: 0.55 }}> + </span>}
                                     {displayNoteName(note.pitch, keySignature)}
-                                    {!showOctaves && ambiguous.has(note.pitch) && (
-                                        <sub style={{ fontSize: '0.72em', opacity: 0.75, lineHeight: 0 }}>
-                                            {getFrenchNoteName(note.pitch, keySignature).match(/-?\d+$/)?.[0]}
-                                        </sub>
-                                    )}
                                 </React.Fragment>
                             ))}
                         </span>
@@ -238,7 +226,7 @@ function HandRoleBadge({ role, hand }) {
 
 const MeasureCard = React.memo(function MeasureCard({
     measure, keySignature, isHighlighted, onToggleHighlight, onPlay,
-    showDetails, showOctaves, displayNoteName,
+    showDetails, displayNoteName,
     isMobile,
     isCurrent = false, isPlaying = false,
     // Real measure duration in seconds. Drives the beat-fill animation so
@@ -263,6 +251,10 @@ const MeasureCard = React.memo(function MeasureCard({
         overflow: 'hidden',
         cursor: 'pointer',
         minHeight: 'auto',
+        // Cards of a row share their height: rhythm dots line up at the bottom.
+        height: '100%',
+        display: 'flex',
+        flexDirection: 'column',
     };
 
     // Notes are stored in "4 units per measure" convention. beatsPerMeasure
@@ -278,7 +270,7 @@ const MeasureCard = React.memo(function MeasureCard({
         Math.max(0, Math.min(1, (g.startTime - measureStartUnits) / unitsPerMeasure)));
     const rightTimes = onsetPositions(measure.melodyGroups);
     const leftTimes = onsetPositions(measure.chordGroups);
-    const names = { showDetails, displayNoteName, keySignature, showOctaves, isMobile };
+    const names = { showDetails, displayNoteName, keySignature, isMobile };
 
     return (
         <div
@@ -336,8 +328,10 @@ const MeasureCard = React.memo(function MeasureCard({
             <HandNotes measure={measure} hand="right" {...names} />
             <HandNotes measure={measure} hand="left" {...names} />
 
+            <div style={{ flex: 1, minHeight: 10 }} />
+
             {/* Beat timeline with rhythm dots */}
-            <div style={{ marginTop: 10, height: 14, position: 'relative' }}>
+            <div style={{ height: 14, position: 'relative' }}>
                 {/* Track line */}
                 <div style={{
                     position: 'absolute', left: 0, right: 0, top: '50%',
@@ -418,6 +412,8 @@ export function LiveLearning({ song: storedSong, onToggleHighlight }) {
     const [showOctaves, setShowOctaves] = useState(false);
     const [focusedMeasure, setFocusedMeasure] = useState(1);
     const [isPlaying, setIsPlaying] = useState(false);
+    // A single tapped measure is sounding, as opposed to the whole piece.
+    const [isPreviewing, setIsPreviewing] = useState(false);
     const [playbackHand, setPlaybackHand] = useState('both');
     const [currentBPM, setCurrentBPM] = useState(song?.tempo || 120);
     const [isLooping, setIsLooping] = useState(false);
@@ -534,6 +530,7 @@ export function LiveLearning({ song: storedSong, onToggleHighlight }) {
             notesToPlay = measure.chords;
         }
 
+        setIsPreviewing(notesToPlay.length > 0);
         if (notesToPlay.length === 0) return;
 
         audioEngine.playNotes(notesToPlay, currentBPM);
@@ -550,6 +547,7 @@ export function LiveLearning({ song: storedSong, onToggleHighlight }) {
 
         if (playbackIntervalRef.current) clearInterval(playbackIntervalRef.current);
         playbackIntervalRef.current = setTimeout(() => {
+            setIsPreviewing(false);
             playingMeasureRef.current = -1;
             setPlayingMeasure(-1);
             setIsPlaying(false);
@@ -593,7 +591,8 @@ export function LiveLearning({ song: storedSong, onToggleHighlight }) {
     }, [currentBPM, song.timeSignature]);
 
     const handlePlayPause = useCallback(async () => {
-        if (isPlaying) {
+        // During the preview of a tapped measure, play goes on from that measure.
+        if (isPlaying && !isPreviewing) {
             audioEngine.stop();
             audioEngine.stopMetronome();
             if (playbackIntervalRef.current) clearInterval(playbackIntervalRef.current);
@@ -609,7 +608,9 @@ export function LiveLearning({ song: storedSong, onToggleHighlight }) {
 
             if (isLooping && loopConfig) {
                 endMeasure = loopConfig.endMeasure;
-                effectiveStartMeasure = Math.max(focusedMeasure, loopConfig.startMeasure);
+                // A measure outside the loop cannot start it.
+                const inLoop = focusedMeasure >= loopConfig.startMeasure && focusedMeasure <= loopConfig.endMeasure;
+                effectiveStartMeasure = inLoop ? focusedMeasure : loopConfig.startMeasure;
             }
 
             const startPositionBeats = (effectiveStartMeasure - 1) * quarterNotesPerMeasure(song.timeSignature);
@@ -642,6 +643,7 @@ export function LiveLearning({ song: storedSong, onToggleHighlight }) {
                     quarterNotesPerMeasure(song.timeSignature),
                     { preroll: isMetronomeOn },
                 );
+                setIsPreviewing(false);
                 setIsPlaying(true);
                 setFocusedMeasure(effectiveStartMeasure);
                 startPlaybackTracking(effectiveStartMeasure, endMeasure);
@@ -655,7 +657,7 @@ export function LiveLearning({ song: storedSong, onToggleHighlight }) {
             // the preroll, keeping the focused measure visually correct.
             doPlay();
         }
-    }, [isPlaying, combinedPhrase, analysis, focusedMeasure, playbackHand, currentBPM, isLooping, loopConfig, isMetronomeOn, metronomeSubdivision, startPlaybackTracking, song.timeSignature]);
+    }, [isPlaying, isPreviewing, combinedPhrase, analysis, focusedMeasure, playbackHand, currentBPM, isLooping, loopConfig, isMetronomeOn, metronomeSubdivision, startPlaybackTracking, song.timeSignature]);
 
     // Cleanup on unmount
     useEffect(() => {
@@ -674,6 +676,7 @@ export function LiveLearning({ song: storedSong, onToggleHighlight }) {
             setPlayingMeasure(-1);
             playingMeasureRef.current = -1;
         }
+        setIsPreviewing(false);
         setFocusedMeasure(1);
     }, [isPlaying]);
 
@@ -908,13 +911,12 @@ export function LiveLearning({ song: storedSong, onToggleHighlight }) {
                                                     measure={measure}
                                                     keySignature={song.key}
                                                     isHighlighted={highlightedMeasures.includes(measure.number)}
-                                                    isCurrent={isBeingPlayed}
+                                                    isCurrent={isBeingPlayed || (!isPlaying && focusedMeasure === measure.number)}
                                                     isPlaying={isPlaying && isBeingPlayed}
                                                     measureDurationSec={(measure.unitsPerMeasure || 4) * 60 / Math.max(currentBPM, 1)}
                                                     onToggleHighlight={onToggleHighlight}
                                                     onPlay={handlePlayMeasure}
                                                     showDetails={showDetails}
-                                                    showOctaves={showOctaves}
                                                     displayNoteName={displayNoteName}
                                                     isMobile={isMobile}
                                                 />
@@ -946,7 +948,7 @@ export function LiveLearning({ song: storedSong, onToggleHighlight }) {
                 desktop, and just above the bottom tab bar on mobile. */}
             <div className="workspace-playback">
                     <PlaybackDock
-                        playing={isPlaying}
+                        playing={isPlaying && !isPreviewing}
                         onPlayPause={handlePlayPause}
                         onRestart={handleRestart}
                         speed={Math.round((currentBPM / Math.max(song.tempo, 1)) * 100)}

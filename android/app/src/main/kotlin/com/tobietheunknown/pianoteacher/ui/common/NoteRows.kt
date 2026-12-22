@@ -24,13 +24,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.sp
@@ -55,9 +53,8 @@ fun NoteRows(
     fontSize: TextUnit = 10.sp,
     inline: Boolean = false,
 ) {
-    val ambiguous = remember(rows) { pitchesSharingAName(rows) }
     val content = @Composable { row: RepeatedMotif ->
-        row.groups.forEach { group -> NotePill(group, tone, keySignature, showOctaves, ambiguous, fontSize) }
+        row.groups.forEach { group -> NotePill(group, tone, keySignature, showOctaves, fontSize) }
         if (row.repetitions > 1) Text("×${row.repetitions}", color = tone, fontSize = fontSize, fontWeight = FontWeight.Bold)
     }
     if (inline) {
@@ -74,28 +71,16 @@ fun NoteRows(
     }
 }
 
-/** Same name on different keys, as in "sol ré sol": the octave must be shown. */
-private fun pitchesSharingAName(rows: List<RepeatedMotif>): Set<Int> {
-    val pitches = rows.flatMap { row -> row.groups.flatMap { group -> group.notes.map { it.pitch } } }.toSet()
-    return pitches.filterTo(mutableSetOf()) { pitch -> pitches.any { it != pitch && it % 12 == pitch % 12 } }
-}
-
 @Composable
 private fun NotePill(
-    group: NoteGroup, tone: Color, keySignature: KeySignature?, showOctaves: Boolean, ambiguous: Set<Int>, fontSize: TextUnit,
+    group: NoteGroup, tone: Color, keySignature: KeySignature?, showOctaves: Boolean, fontSize: TextUnit,
 ) {
-    val label = remember(group, tone, keySignature, showOctaves, ambiguous) {
+    val label = remember(group, tone, keySignature, showOctaves) {
         buildAnnotatedString {
             if (group.rolled) append("≀ ")
             group.notes.forEachIndexed { i, note ->
                 if (i > 0) withStyle(SpanStyle(color = tone.copy(alpha = 0.55f))) { append(" + ") }
-                val name = midiToFrench(note.pitch, showOctave = false, keySignature = keySignature)
-                append(name)
-                val octave = midiToFrench(note.pitch, showOctave = true, keySignature = keySignature).removePrefix(name)
-                if (showOctaves) append(octave)
-                else if (note.pitch in ambiguous) {
-                    withStyle(SpanStyle(fontSize = 0.72.em, baselineShift = BaselineShift(-0.2f))) { append(octave) }
-                }
+                append(midiToFrench(note.pitch, showOctaves, keySignature = keySignature))
             }
         }
     }
