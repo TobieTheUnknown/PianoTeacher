@@ -374,7 +374,11 @@ export class AudioEngine {
         }
     }
 
-    playNotes(notes, tempo = 120) {
+    /**
+     * Audition a few notes. Playback starts on the first attack, unless
+     * `origin` (in beats) asks to keep the silence that precedes it.
+     */
+    playNotes(notes, tempo = 120, origin = null) {
         this.stop();
         if (!this._tone || !this.samplerLoaded || !this.sampler) return;
         if (this._tone.context.state !== 'running') this._tone.context.resume();
@@ -383,7 +387,7 @@ export class AudioEngine {
 
         this._tone.Transport.bpm.value = tempo;
 
-        const minTime = Math.min(...notes.map(n => n.startTime));
+        const minTime = origin ?? Math.min(...notes.map(n => n.startTime));
         const quarterDuration = this._tone.Time('4n').toSeconds();
 
         this._currentPart = new this._tone.Part((time, note) => {

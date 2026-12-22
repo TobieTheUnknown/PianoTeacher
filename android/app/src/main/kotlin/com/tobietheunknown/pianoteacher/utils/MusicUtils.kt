@@ -1,7 +1,7 @@
 package com.tobietheunknown.pianoteacher.utils
 
-import com.tobietheunknown.pianoteacher.data.model.NoteEvent
-
+import com.tobietheunknown.pianoteacher.data.model.Song
+import kotlin.math.floor
 // Floating-point noise tolerance. It must stay far below a real MIDI tick.
 const val MEASURE_EPSILON = 1e-9
 
@@ -76,6 +76,23 @@ val KEY_SCALE_NOTES = mapOf(
 
 private val FLAT_NAMES_EN = arrayOf("C","Db","D","Eb","E","F","Gb","G","Ab","A","Bb","B")
 
+private val SHARP_POSITIONS = mapOf(6 to 6, 1 to 7, 8 to 8, 3 to 9, 10 to 10)
+
+/**
+ * Spelling of a note outside the key: the one closest to the key on the circle
+ * of fifths, so that G minor gets the F# of its dominant and not a Gb.
+ */
+fun chromaticSpelling(pitchClass: Int, keySignature: KeySignature): String {
+    val sharpPosition = SHARP_POSITIONS[pitchClass] ?: return SHARP_NAMES_EN[pitchClass]
+    val scale = KEY_SCALE_NOTES[keySignature.keyName]
+        ?: return if (keySignature.useFlats) FLAT_NAMES_EN[pitchClass] else SHARP_NAMES_EN[pitchClass]
+    val signature = scale.count { '#' in it } - scale.count { 'b' in it }
+    if (keySignature.flatFifth && pitchClass == (keySignature.root + 6) % 12) return FLAT_NAMES_EN[pitchClass]
+    // Minor keys raise their sixth and seventh, one step further sharpwards.
+    val highest = signature + if (keySignature.isMinor) 9 else 8
+    return if (sharpPosition <= highest) SHARP_NAMES_EN[pitchClass] else FLAT_NAMES_EN[pitchClass]
+}
+
 /** Returns the correct enharmonic note name for a pitch class given the key signature. */
 fun getEnharmonicNote(pitchClass: Int, keySignature: KeySignature): String {
     val rawName = SHARP_NAMES_EN[pitchClass]
@@ -85,10 +102,8 @@ fun getEnharmonicNote(pitchClass: Int, keySignature: KeySignature): String {
     if (scaleNotes != null) {
         val spelling = scaleNotes.firstOrNull { EN_NOTE_TO_PITCH_CLASS[it] == pitchClass }
         if (spelling != null) return EN_TO_FR[spelling] ?: spelling
-        // Chromatic: use flat preference from scale
-        val usesFlats = scaleNotes.any { it.contains("b") }
-        return if (usesFlats) EN_TO_FR[FLAT_NAMES_EN[pitchClass]] ?: rawName
-        else EN_TO_FR[rawName] ?: rawName
+        val chromatic = chromaticSpelling(pitchClass, keySignature)
+        return EN_TO_FR[chromatic] ?: chromatic
     }
 
     // Fallback
@@ -121,7 +136,14 @@ fun getNoteNameForKey(pitchClass: Int, useFlats: Boolean): String {
 private val MAJOR_PROFILE = doubleArrayOf(6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88)
 private val MINOR_PROFILE = doubleArrayOf(6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17)
 
-data class KeySignature(val root: Int, val isMinor: Boolean, val useFlats: Boolean, val spelling: String? = null) {
+data class KeySignature(
+    val root: Int,
+    val isMinor: Boolean,
+    val useFlats: Boolean,
+    val spelling: String? = null,
+    /** The song lowers its fifth degree instead of raising the fourth: Mib rather than Ré# in A minor. */
+    val flatFifth: Boolean = false,
+) {
     /** Key name for scale lookup, e.g. "Bb-major", "C#-minor" */
     val keyName: String get() {
         val enName = spelling ?: if (useFlats) FLAT_NAMES_EN[root] else SHARP_NAMES_EN[root]
@@ -186,6 +208,37 @@ fun detectKeySignature(pitches: List<Int>, durations: List<Double>): KeySignatur
     }
 
     return KeySignature(bestRoot, bestMinor, useFlats)
+}
+
+/**
+ * Key of a whole song. A major key and its relative minor share their notes, so
+ * statistics alone often confuse them; the bass of the final chord decides.
+ */
+fun detectSongKey(song: Song): KeySignature? {
+    val notes = song.phrases.flatMap { it.tracks.melody + it.tracks.chords }
+    if (notes.isEmpty()) return null
+    val detected = detectKeySignature(notes.map { it.pitch }, notes.map { it.duration })
+    val lastPhrase = song.phrases.last { it.tracks.melody.isNotEmpty() || it.tracks.chords.isNotEmpty() }
+    val ending = groupNotes(lastPhrase.tracks.melody + lastPhrase.tracks.chords).last()
+    val relative = (detected.root + if (detected.isMinor) 3 else 9) % 12
+    val key = if (ending.notes.minOf { it.pitch } % 12 == relative) {
+        KeySignature(relative, !detected.isMinor, detected.useFlats)
+    } else detected
+    return key.copy(flatFifth = hasFlatFifth(song, key.root))
+}
+
+/**
+ * The note between the fourth and fifth degrees has two names. A measure that
+ * also holds the fourth but not the fifth resolves it downwards (a flat); the
+ * opposite, upwards (a sharp). Any sign of the usual sharp wins.
+ */
+private fun hasFlatFifth(song: Song, root: Int): Boolean {
+    val measures = song.phrases.flatMap { phrase ->
+        (phrase.tracks.melody + phrase.tracks.chords)
+            .groupBy({ floor((it.startTime + MEASURE_EPSILON) / song.beatsPerMeasure).toInt() }, { (it.pitch - root).mod(12) })
+            .values
+    }.filter { 6 in it }
+    return measures.any { 5 in it && 7 !in it } && measures.none { 7 in it && 5 !in it }
 }
 
 private fun pearsonCorrelation(a: DoubleArray, b: DoubleArray): Double {
@@ -316,31 +369,6 @@ fun detectChord(pitches: Collection<Int>, useFlats: Boolean = false): ChordInfo?
 }
 
 /**
- * Find the first cycle of an arpeggio pattern by pitch-class set repetition.
- */
-fun firstArpeggioCycle(notes: List<NoteEvent>): List<NoteEvent> {
-    val total = notes.size
-    if (total <= 4) return notes
-
-    val pitchClasses = notes.map { it.pitch % 12 }
-    val uniqueCount = pitchClasses.toSet().size
-
-    for (cycleLen in maxOf(3, uniqueCount)..total / 2) {
-        if (total % cycleLen != 0) continue
-        val patternSet = pitchClasses.take(cycleLen).toSet()
-        val patternSorted = patternSet.sorted().joinToString(",")
-        var matches = true
-        for (rep in 1 until total / cycleLen) {
-            val repSet = mutableSetOf<Int>()
-            for (j in 0 until cycleLen) repSet.add(pitchClasses[rep * cycleLen + j])
-            if (repSet.sorted().joinToString(",") != patternSorted) { matches = false; break }
-        }
-        if (matches) return notes.take(cycleLen)
-    }
-    return notes
-}
-
-/**
  * Detects chord from a sequence of notes, treating them as an arpeggio
  * if the time spread is > [arpeggioThreshold] beats.
  */
@@ -356,216 +384,4 @@ fun detectChordOrArpeggio(
         (startTimes.max() - startTimes.min()) > arpeggioThreshold
     } else false
     return chord.copy(isArpeggio = isArp)
-}
-
-// ─── Arpeggio motif detection (ported from web app) ──────────────────────────
-
-data class ChordWithReps(
-    val name: String,       // "sol" or "SOL"
-    val suffix: String,     // "7", "min7", ""
-    val bassNote: String?,  // "Sib" or null
-    val repetitions: Int,   // 1, 3, 4
-    val cycleNotes: List<Int> // MIDI pitches in one cycle
-)
-
-data class ArpeggioMotifResult(
-    val chords: List<ChordWithReps>,
-    val totalNotes: Int,
-    val notesPerCycle: Int,
-    val isArpeggio: Boolean,
-    val header: String // "Accords (arpège de 16 notes, 4x4)" or "Accords"
-)
-
-/**
- * Detects arpeggio motifs from a list of chord notes.
- * Full port of web app's detectArpeggioMotifs logic:
- * 1. Extract all MIDI pitches in order
- * 2. Try identifyChord(ALL pitches) -> singleChord
- * 3. If <=3 notes: return singleChord
- * 4. Find smallest homogeneous cycle (same pitch-class set per cycle)
- * 5. If homogeneous + singleChord: return singleChord x N with per-cycle bass
- * 6. If NOT homogeneous: try per-cycle distinct chords
- * 7. Fallback: singleChord with bass from first note
- */
-fun detectArpeggioMotifs(notes: List<NoteEvent>, useFlats: Boolean = false): ArpeggioMotifResult {
-    val totalNotes = notes.size
-    if (totalNotes == 0) return ArpeggioMotifResult(emptyList(), 0, 0, false, "Accords")
-
-    val midiPitches = notes.map { it.pitch }
-
-    // Try to identify a single chord from all notes
-    val singleChord = identifyChord(midiPitches, useFlats)
-
-    // For 3 or fewer notes, return single chord
-    if (totalNotes <= 3) {
-        if (singleChord == null) return ArpeggioMotifResult(emptyList(), totalNotes, totalNotes, false, "Accords")
-        val cwr = chordDetectionToWithReps(singleChord, midiPitches, 1, useFlats)
-        return ArpeggioMotifResult(listOf(cwr), totalNotes, totalNotes, false, "Accords")
-    }
-
-    // Find the smallest homogeneous cycle
-    val uniqueCount = midiPitches.map { it % 12 }.toSet().size
-    var bestHomogeneousCycle: Int? = null
-
-    for (cycleLen in maxOf(3, uniqueCount)..totalNotes / 2) {
-        if (totalNotes % cycleLen != 0) continue
-        val patternSet = midiPitches.take(cycleLen).map { it % 12 }.toSet()
-        val patternSorted = patternSet.sorted().joinToString(",")
-        var matches = true
-        for (rep in 1 until totalNotes / cycleLen) {
-            val repSet = mutableSetOf<Int>()
-            for (j in 0 until cycleLen) {
-                repSet.add(midiPitches[rep * cycleLen + j] % 12)
-            }
-            if (repSet.sorted().joinToString(",") != patternSorted) {
-                matches = false
-                break
-            }
-        }
-        if (matches) {
-            bestHomogeneousCycle = cycleLen
-            break
-        }
-    }
-
-    // If homogeneous repeating cycle found + singleChord: return single chord x N with per-cycle bass
-    if (bestHomogeneousCycle != null && singleChord != null) {
-        val reps = totalNotes / bestHomogeneousCycle
-        val chords = mutableListOf<ChordWithReps>()
-        for (i in 0 until reps) {
-            val cyclePitches = midiPitches.subList(i * bestHomogeneousCycle, (i + 1) * bestHomogeneousCycle)
-            val bassPitchClass = midiPitches[i * bestHomogeneousCycle] % 12
-            val bassNote = if (singleChord.rootPitchClass != bassPitchClass) {
-                getNoteNameForKey(bassPitchClass, useFlats)
-            } else null
-            chords.add(ChordWithReps(
-                name = singleChord.displayName,
-                suffix = "",
-                bassNote = bassNote,
-                repetitions = 1,
-                cycleNotes = cyclePitches
-            ))
-        }
-        // Group consecutive identical chords
-        val grouped = groupConsecutiveChords(chords)
-        val header = "Accords (arp. ${totalNotes} notes, ${reps}x$bestHomogeneousCycle)"
-        return ArpeggioMotifResult(grouped, totalNotes, bestHomogeneousCycle, true, header)
-    }
-
-    // No homogeneous cycle -- try to detect distinct chords per group
-    for (cycleLen in 3..minOf(6, totalNotes / 2)) {
-        if (totalNotes % cycleLen != 0) continue
-        val numChords = totalNotes / cycleLen
-
-        // Check if groups actually differ (different first note = different bass)
-        var hasDistinctGroups = false
-        for (i in 1 until numChords) {
-            if (midiPitches[i * cycleLen] % 12 != midiPitches[0] % 12) {
-                hasDistinctGroups = true
-                break
-            }
-        }
-
-        if (hasDistinctGroups && numChords > 1) {
-            // Identify a chord per cycle
-            val chords = mutableListOf<ChordWithReps>()
-            for (i in 0 until numChords) {
-                val cyclePitches = midiPitches.subList(i * cycleLen, (i + 1) * cycleLen)
-                val bassPitchClass = cyclePitches[0] % 12
-                val bassName = getNoteNameForKey(bassPitchClass, useFlats)
-
-                // Try identifying from this cycle's pitches, or fall back to singleChord
-                val chord = identifyChord(cyclePitches, useFlats) ?: singleChord
-
-                if (chord != null) {
-                    chords.add(ChordWithReps(
-                        name = chord.displayName,
-                        suffix = "",
-                        bassNote = if (chord.rootPitchClass != bassPitchClass) bassName else null,
-                        repetitions = 1,
-                        cycleNotes = cyclePitches
-                    ))
-                } else {
-                    chords.add(ChordWithReps(
-                        name = "$bassName...",
-                        suffix = "",
-                        bassNote = null,
-                        repetitions = 1,
-                        cycleNotes = cyclePitches
-                    ))
-                }
-            }
-
-            val header = "Accords (arp. ${totalNotes} notes, ${numChords}x$cycleLen)"
-            return ArpeggioMotifResult(chords, totalNotes, cycleLen, true, header)
-        }
-
-        // Check for identical sub-chords (homogeneous but missed above)
-        val subChords = mutableListOf<ChordDetectionResult>()
-        for (i in 0 until numChords) {
-            val cyclePitches = midiPitches.subList(i * cycleLen, (i + 1) * cycleLen)
-            val chord = identifyChord(cyclePitches, useFlats) ?: break
-            subChords.add(chord)
-        }
-        if (subChords.size == numChords && subChords.all { it.displayName == subChords[0].displayName }) {
-            val cwr = chordDetectionToWithReps(subChords[0], midiPitches.take(cycleLen), 1, useFlats)
-            val grouped = listOf(cwr.copy(repetitions = numChords))
-            val header = "Accords (arp. ${totalNotes} notes, ${numChords}x$cycleLen)"
-            return ArpeggioMotifResult(grouped, totalNotes, cycleLen, true, header)
-        }
-    }
-
-    // Fallback: single chord from all notes, with slash bass if needed
-    if (singleChord != null) {
-        val bassPitchClass = midiPitches[0] % 12
-        val bassNote = if (singleChord.rootPitchClass != bassPitchClass) {
-            getNoteNameForKey(bassPitchClass, useFlats)
-        } else null
-        val cwr = ChordWithReps(
-            name = singleChord.displayName,
-            suffix = "",
-            bassNote = bassNote,
-            repetitions = 1,
-            cycleNotes = midiPitches
-        )
-        return ArpeggioMotifResult(listOf(cwr), totalNotes, totalNotes, false, "Accords")
-    }
-
-    return ArpeggioMotifResult(emptyList(), totalNotes, totalNotes, false, "Accords")
-}
-
-/** Convert a ChordDetectionResult to a ChordWithReps. */
-private fun chordDetectionToWithReps(
-    chord: ChordDetectionResult,
-    cyclePitches: List<Int>,
-    repetitions: Int,
-    useFlats: Boolean
-): ChordWithReps {
-    return ChordWithReps(
-        name = chord.displayName,
-        suffix = if (chord.quality == "Maj" || chord.quality == "min") "" else chord.quality,
-        bassNote = null,
-        repetitions = repetitions,
-        cycleNotes = cyclePitches
-    )
-}
-
-/** Group consecutive ChordWithReps that have the same name+bassNote. */
-private fun groupConsecutiveChords(chords: List<ChordWithReps>): List<ChordWithReps> {
-    if (chords.isEmpty()) return emptyList()
-    val grouped = mutableListOf<ChordWithReps>()
-    var i = 0
-    while (i < chords.size) {
-        val current = chords[i]
-        val key = "${current.name}/${current.bassNote}"
-        var count = 1
-        while (i + count < chords.size) {
-            val next = chords[i + count]
-            val nextKey = "${next.name}/${next.bassNote}"
-            if (nextKey == key) count++ else break
-        }
-        grouped.add(current.copy(repetitions = count))
-        i += count
-    }
-    return grouped
 }

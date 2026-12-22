@@ -120,6 +120,7 @@ export const normalizeKeySignature = (keySignature, fallback = DEFAULT_KEY_SIGNA
     return {
         note: rawNote,
         mode: rawMode === 'minor' ? 'minor' : 'major',
+        ...(keySignature?.flatFifth ? { flatFifth: true } : {}),
     };
 };
 
@@ -178,6 +179,12 @@ export const getEnharmonicNote = (note, keySignature) => {
         'Ab-minor': ['Ab', 'Bb', 'Cb', 'Db', 'Eb', 'Fb', 'Gb']
     };
 
+    if (normalizedKey.flatFifth) {
+        const semitones = name => getMidiNumber(`${name}4`);
+        const flat = { 1: 'Db', 3: 'Eb', 6: 'Gb', 8: 'Ab', 10: 'Bb' }[semitones(note) % 12];
+        if (flat && (semitones(note) - semitones(tonic) + 24) % 12 === 6) return flat;
+    }
+
     const keyName = `${tonic}-${mode}`;
     const scaleNotes = keySignatures[keyName];
 
@@ -210,24 +217,17 @@ export const getEnharmonicNote = (note, keySignature) => {
     const diatonic = scaleNotes.find(n => getMidiNumber(`${n}4`) % 12 === midi % 12);
     if (midi !== null && diatonic) return diatonic;
 
-    // For chromatic notes, determine preferred enharmonic
-    // Check if this key uses sharps or flats
-    const usesFlats = scaleNotes.some(n => n.includes('b'));
-
-    const enharmonicMap = {
-        'C#': usesFlats ? 'Db' : 'C#',
-        'Db': usesFlats ? 'Db' : 'C#',
-        'D#': usesFlats ? 'Eb' : 'D#',
-        'Eb': usesFlats ? 'Eb' : 'D#',
-        'F#': usesFlats ? 'Gb' : 'F#',
-        'Gb': usesFlats ? 'Gb' : 'F#',
-        'G#': usesFlats ? 'Ab' : 'G#',
-        'Ab': usesFlats ? 'Ab' : 'G#',
-        'A#': usesFlats ? 'Bb' : 'A#',
-        'Bb': usesFlats ? 'Bb' : 'A#'
-    };
-
-    return enharmonicMap[note] || note;
+    if (midi === null) return note;
+    // Chromatic black keys: use the spelling closest to the key on the circle
+    // of fifths, so that G minor gets the F# of its dominant and not a Gb.
+    const SHARPS = { 1: ['C#', 7], 3: ['D#', 9], 6: ['F#', 6], 8: ['G#', 8], 10: ['A#', 10] };
+    const FLATS = { 1: 'Db', 3: 'Eb', 6: 'Gb', 8: 'Ab', 10: 'Bb' };
+    const sharp = SHARPS[midi % 12];
+    if (!sharp) return note;
+    const signature = scaleNotes.reduce((sum, n) => sum + (n.includes('#') ? 1 : n.includes('b') ? -1 : 0), 0);
+    // Minor keys raise their sixth and seventh, one step further sharpwards.
+    const highest = signature + (mode === 'minor' ? 9 : 8);
+    return sharp[1] <= highest ? sharp[0] : FLATS[midi % 12];
 };
 
 // Helper to convert note name to MIDI number

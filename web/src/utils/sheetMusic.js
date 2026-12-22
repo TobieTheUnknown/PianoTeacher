@@ -8,15 +8,9 @@
  * is `(topDiatonic - d) * (lineSpacing / 2)`.
  */
 
+import { pulseLength, quarterNotesPerMeasure } from './timing.js';
 import { getMidiNumber, getEnharmonicNote, getNoteNameFromMidi, normalizeKeySignature } from '../models/song.js';
-import { buildStaffVoices, splitStaffRests } from './staffVoices.js';
-
-// ─── Geometry constants (dp on Android, treated as px on web at 1× scale) ────
-
-export const STAFF_NUM_AREA_DP = 22;
-export const STAFF_BOTTOM_PAD_DP = 8;
-export const STAFF_H_MAX_DP = 120;
-export const STAFF_H_MAX_LANDSCAPE_DP = 70;
+import { toWrittenNotes } from './noteTiming.js';
 
 // ─── Color palette (fallbacks — live values come from CSS vars at runtime) ───
 //
@@ -41,7 +35,6 @@ const DEFAULT_SHEET_THEME = {
     chords: COLOR_CHORDS,
     accent: COLOR_PLAYING,
     staffLine: COLOR_STAFF_LINE,
-    staffLineKey: 'rgba(255, 255, 255, 0.22)',
     ledger: COLOR_LEDGER,
     clef: COLOR_CLEF,
     keySig: COLOR_KEYSIG,
@@ -67,7 +60,6 @@ export function resolveSheetTheme(rootEl) {
         chords: v('--hand-left', COLOR_CHORDS),
         accent: v('--accent', COLOR_PLAYING),
         staffLine: v('--sheet-staff-line', COLOR_STAFF_LINE),
-        staffLineKey: v('--sheet-staff-key', 'rgba(255, 255, 255, 0.22)'),
         ledger: v('--sheet-ledger', COLOR_LEDGER),
         clef: v('--text-secondary', COLOR_CLEF),
         keySig: v('--text-secondary', COLOR_KEYSIG),
@@ -115,53 +107,6 @@ export function classifyDuration(durationBeats) {
         if (err < bestErr) { bestErr = err; best = base; dotted = true; }
     }
     return { ...best, dotted };
-}
-
-function drawRestSymbol(ctx, x, y, duration, fullMeasure, color, lineSpacing) {
-    ctx.save();
-    ctx.fillStyle = color;
-    ctx.strokeStyle = color;
-    ctx.globalAlpha = 0.72;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    if (fullMeasure || !duration.filled) {
-        const half = !fullMeasure && duration.stem;
-        const top = half ? y - lineSpacing * 0.30 : y;
-        ctx.fillRect(x - lineSpacing * 0.45, top, lineSpacing * 0.9, lineSpacing * 0.30);
-    } else if (duration.flags === 0) {
-        // Quarter rest: compact engraved zigzag, independent of music fonts.
-        ctx.lineWidth = lineSpacing * 0.22;
-        ctx.beginPath();
-        ctx.moveTo(x + lineSpacing * 0.12, y - lineSpacing * 0.85);
-        ctx.lineTo(x - lineSpacing * 0.16, y - lineSpacing * 0.25);
-        ctx.lineTo(x + lineSpacing * 0.18, y + lineSpacing * 0.10);
-        ctx.lineTo(x - lineSpacing * 0.08, y + lineSpacing * 0.62);
-        ctx.lineTo(x + lineSpacing * 0.14, y + lineSpacing * 0.82);
-        ctx.stroke();
-    } else {
-        // Eighth and shorter rests: one curved flag per subdivision.
-        ctx.lineWidth = lineSpacing * 0.15;
-        ctx.beginPath();
-        ctx.moveTo(x + lineSpacing * 0.12, y - lineSpacing * 0.70);
-        ctx.lineTo(x - lineSpacing * 0.08, y + lineSpacing * 0.75);
-        ctx.stroke();
-        for (let flag = 0; flag < duration.flags; flag++) {
-            const fy = y - lineSpacing * 0.55 + flag * lineSpacing * 0.38;
-            ctx.beginPath();
-            ctx.arc(x - lineSpacing * 0.18, fy, lineSpacing * 0.16, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.beginPath();
-            ctx.moveTo(x - lineSpacing * 0.04, fy);
-            ctx.quadraticCurveTo(
-                x + lineSpacing * 0.30,
-                fy + lineSpacing * 0.08,
-                x + lineSpacing * 0.05,
-                fy + lineSpacing * 0.45,
-            );
-            ctx.stroke();
-        }
-    }
-    ctx.restore();
 }
 
 // ─── Diatonic mapping ────────────────────────────────────────────────────────
@@ -227,51 +172,6 @@ export const BASS_CLEF = {
     extraYOffset: -2,
 };
 
-export const ALTO_CLEF = {
-    name: 'Ut3',
-    glyph: '𝄡',
-    keyDiatonic: 35,
-    keyLineFromTop: 2,
-    lines: [31, 33, 35, 37, 39],
-    anchorFrac: 0.50,
-    fontScale: 0.55,
-    extraYOffset: 0,
-};
-
-export const TENOR_CLEF = {
-    name: 'Ut4',
-    glyph: '𝄡',
-    keyDiatonic: 35,
-    keyLineFromTop: 1,
-    lines: [29, 31, 33, 35, 37],
-    anchorFrac: 0.50,
-    fontScale: 0.55,
-    extraYOffset: 0,
-};
-
-const ALL_CLEFS = [TREBLE_CLEF, BASS_CLEF, ALTO_CLEF, TENOR_CLEF];
-
-/**
- * Pick the clef that minimises the number of ledger lines for a set of notes.
- */
-export function selectClef(notes, useFlats) {
-    if (!notes || notes.length === 0) return TREBLE_CLEF;
-    const diatonics = notes.map(n => midiToDiatonic(normalizePitch(n.pitch), useFlats));
-    let best = TREBLE_CLEF;
-    let bestCost = Infinity;
-    for (const clef of ALL_CLEFS) {
-        const top = clef.lines[clef.lines.length - 1];
-        const bottom = clef.lines[0];
-        const cost = diatonics.reduce((sum, d) => {
-            if (d > top) return sum + Math.floor((d - top + 1) / 2);
-            if (d < bottom) return sum + Math.floor((bottom - d + 1) / 2);
-            return sum;
-        }, 0);
-        if (cost < bestCost) { bestCost = cost; best = clef; }
-    }
-    return best;
-}
-
 // ─── Key signature accidentals ───────────────────────────────────────────────
 
 // Diatonic positions of accidentals on the treble staff, in canonical order.
@@ -326,7 +226,31 @@ export function toKotlinKeySig(keySig) {
     const root = NOTE_NAME_TO_PITCHCLASS[note] ?? 0;
     const isMinor = mode === 'minor';
     const useFlats = isMinor ? FLAT_KEYS_MINOR.has(note) : FLAT_KEYS_MAJOR.has(note);
-    return { root, isMinor, useFlats, keyName: `${note}-${mode}` };
+    return { root, isMinor, useFlats, keyName: `${note}-${mode}`, ...(normalized.flatFifth && { flatFifth: true }) };
+}
+
+/**
+ * The note between the fourth and fifth degrees has two names: Ré# or Mib in A
+ * minor. A measure that also holds the fourth but not the fifth resolves it
+ * downwards (a flat); the opposite, upwards (a sharp). Any sign of the usual
+ * sharp wins. Returns the song itself, or a copy whose key says `flatFifth`.
+ */
+export function withChromaticSpelling(song) {
+    const key = toKotlinKeySig(song?.key);
+    if (!key || !song.phrases) return song;
+    const beatsPerMeasure = quarterNotesPerMeasure(song.timeSignature);
+    const measures = song.phrases.flatMap(phrase => {
+        const degrees = new Map();
+        for (const note of [...(phrase.tracks?.melody || []), ...(phrase.tracks?.chords || [])]) {
+            const index = Math.floor((note.startTime + 1e-9) / beatsPerMeasure);
+            if (!degrees.has(index)) degrees.set(index, new Set());
+            degrees.get(index).add((getMidiNumber(note.pitch) - key.root + 120) % 12);
+        }
+        return [...degrees.values()];
+    }).filter(degrees => degrees.has(6));
+    const falling = measures.some(degrees => degrees.has(5) && !degrees.has(7));
+    const rising = measures.some(degrees => degrees.has(7) && !degrees.has(5));
+    return falling && !rising ? { ...song, key: { ...normalizeKeySignature(song.key), flatFifth: true } } : song;
 }
 
 /** Key-aware spelling and per-measure accidental memory, independent of canvas. */
@@ -335,7 +259,7 @@ export function spellMidiForStaff(midi, keySig, useFlats = false) {
     const converted = toKotlinKeySig(keySig);
     const webKey = converted?.keyName ? (() => {
         const [note, mode] = converted.keyName.split('-');
-        return { note, mode };
+        return { note, mode, flatFifth: converted.flatFifth };
     })() : null;
     const names = useFlats ? ['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'] : null;
     const name = webKey ? getEnharmonicNote(raw, webKey) : (names?.[midi % 12] || raw);
@@ -441,8 +365,14 @@ export function flattenSongMeasures(song, beatsPerMeasure = 4) {
     if (!song || !song.phrases) return [];
     const out = [];
     let globalIndex = 0;
+    const pulse = pulseLength(song.timeSignature);
     song.phrases.forEach((phrase, phraseIndex) => {
-        const measures = slicePhraseIntoMeasures(phrase, beatsPerMeasure);
+        // Engrave written values, not the performed timing stored in the song.
+        const written = { ...phrase, tracks: {
+            melody: toWrittenNotes(phrase.tracks?.melody, pulse),
+            chords: toWrittenNotes(phrase.tracks?.chords, pulse),
+        } };
+        const measures = slicePhraseIntoMeasures(written, beatsPerMeasure);
         measures.forEach((m) => {
             out.push({
                 ...m,
@@ -514,785 +444,501 @@ export function computeBeamGroups(items, timeSignature = { numerator: 4, denomin
     return groups.sort((a, b) => a[0] - b[0]);
 }
 
-// ─── Header (clef + armure + time signature) geometry ───────────────────────
+// ─── Horizontal geometry ─────────────────────────────────────────────────────
 //
-// The "header" is the fixed zone drawn at the LEFT of a system's first measure
-// when showClefs is true: the clef glyph, the key-signature accidentals
-// (armure) and — on the very first system — the time signature. Both
-// renderMeasure() and the React layer need its exact pixel width so the four
-// measures of a system can share equal MUSICAL widths and their barlines line
-// up in a clean grid. To guarantee they never drift, renderMeasure() and
-// computeHeaderWidth() derive every horizontal constant from the helpers below.
+// The "header" is the fixed zone drawn at the LEFT of a system's first measure:
+// clef, key signature and — on the very first system — time signature. The
+// React layer needs its exact width so the measures of a system share equal
+// MUSICAL widths and barlines line up in a clean grid, and the playhead overlay
+// needs the note area. Renderer and React both use the helpers below.
 
-/**
- * Per-accidental horizontal advance in the key signature. Shared by the
- * renderer and the header-width calculator so they can't disagree.
- */
-function accStepPx(dp) {
-    return dp(9);
+const KEY_SIGNATURE_STEP = 0.95; // staff spaces between two accidentals
+
+function clefZoneWidth(lineSpacing) {
+    return Math.max(lineSpacing * 2.9, 22);
 }
 
-/** Width of the key-signature accidental block (0 when there are none). */
-function keySigBlockWidth(numAccidentals, dp) {
-    return numAccidentals > 0 ? numAccidentals * accStepPx(dp) + dp(5) : 0;
+function keySignatureWidth(count, lineSpacing) {
+    return count > 0 ? (count * KEY_SIGNATURE_STEP + 0.6) * lineSpacing : 0;
 }
 
-/** Width of the bare clef glyph zone (no key signature). */
-function clefGlyphZoneWidth(staffH, dp) {
-    return Math.max(staffH * 0.26, dp(22));
+function timeSignatureWidth(lineSpacing) {
+    return lineSpacing * 2.2 + 4;
 }
 
-/** Width reserved for the stacked time-signature digits. */
-function timeSigZoneWidth(lineSpacing, dp) {
-    return lineSpacing * 2.4 + dp(6);
+/** Width of the clef + key signature [+ time signature] zone, in px. */
+export function computeHeaderWidth({ lineSpacing, keySig, showTimeSig = false }) {
+    return clefZoneWidth(lineSpacing)
+        + keySignatureWidth(keySignatureAccidentalCount(keySig), lineSpacing)
+        + (showTimeSig ? timeSignatureWidth(lineSpacing) : 0);
 }
 
 /**
- * Compute the px width of the header (clef + armure [+ time signature]) drawn
- * by renderMeasure when showClefs is true. This MUST exactly match what
- * renderMeasure lays out — both call the same private helpers above.
+ * Pixel range in which note onsets are laid out. `clefChange` reserves room for
+ * a new clef before the closing barline; the plan tells how far accidentals
+ * reach to the left of the first notes.
  *
- * @param {object} p
- *   - lineSpacing: resolved staff line spacing in px (see renderMeasure)
- *   - keySig: key signature (web or Kotlin shape) — for the accidental count
- *   - showTimeSig: include the time-signature zone in the width
- *   - clefMode: 'STANDARD' | 'TREBLE_X2' | 'AUTO' (AUTO hides the armure)
- *   - dp: dp→px scaler
- * @returns {number} header width in px
+ * Time runs evenly, except that a note carrying an accidental moves away from
+ * the note before it when the sign would touch it. `points` lists the resulting
+ * [fraction of the measure, x] breakpoints, see `xAtFraction`.
  */
-export function computeHeaderWidth({ lineSpacing, keySig, showTimeSig = false, clefMode = 'STANDARD', dp = (n) => n }) {
-    const staffH = lineSpacing * 4;
-    const numAccidentals = clefMode !== 'AUTO' ? keySignatureAccidentalCount(keySig) : 0;
-    const ksW = keySigBlockWidth(numAccidentals, dp);
-    const tsW = showTimeSig ? timeSigZoneWidth(lineSpacing, dp) : 0;
-    // No trailing pad here — the standard leftPad (barPad + dotR×2) added by
-    // renderMeasure applies uniformly to BOTH clef and non-clef measures, giving
-    // a single source-of-truth inset and a tighter gap after the armure/TS.
-    return clefGlyphZoneWidth(staffH, dp) + ksW + tsW;
+export function computeNoteArea({ width, lineSpacing, plan, headerWidth = 0, clefChange = false, beatsPerMeasure = 4 }) {
+    const lead = Math.max(...plan.map(staff => staff.lead));
+    const start = headerWidth + 6 + lineSpacing * (1.5 + lead);
+    const end = width - 4 - lineSpacing * (clefChange ? 2.6 : 0.6);
+    const area = { start, end: Math.max(start + 1, end) };
+    return { ...area, points: spreadAccidentals(area, plan, lineSpacing, beatsPerMeasure) };
+}
+
+function spreadAccidentals({ start, end }, plan, lineSpacing, beatsPerMeasure) {
+    const wanted = [];
+    for (const { chords } of plan) {
+        chords.forEach((chord, i) => {
+            const previous = chords.slice(0, i).findLast(other => other.start < chord.start - 1e-6);
+            if (previous && chord.left > 0) {
+                wanted.push({ from: previous.start, to: chord.start, room: (1.35 + chord.left) * lineSpacing });
+            }
+        });
+    }
+    // Extra room for one note narrows the others: settle in a few passes.
+    const total = end - start;
+    let extras = [];
+    for (let pass = 0; pass < 3; pass++) {
+        const even = total - extras.reduce((sum, { extra }) => sum + extra, 0);
+        extras = wanted.map(({ from, to, room }) => ({ from, to, extra: Math.max(0, room - even * (to - from) / beatsPerMeasure) }))
+            .filter(({ extra }) => extra > 0);
+        const sum = extras.reduce((acc, { extra }) => acc + extra, 0);
+        if (sum > total * 0.4) extras.forEach(item => { item.extra *= total * 0.4 / sum; });
+    }
+    const even = total - extras.reduce((sum, { extra }) => sum + extra, 0);
+    const beats = [...new Set([0, beatsPerMeasure, ...extras.flatMap(({ from, to }) => [from, to])])].sort((a, b) => a - b);
+    return beats.map(beat => [
+        beat / beatsPerMeasure,
+        start + even * beat / beatsPerMeasure
+            + extras.reduce((sum, { from, to, extra }) => sum + extra * Math.max(0, Math.min(1, (beat - from) / (to - from))), 0),
+    ]);
+}
+
+/** Position of a moment of the measure (0 to 1) along `points`. */
+export function xAtFraction(points, fraction) {
+    const t = Math.max(0, Math.min(1, fraction));
+    const next = Math.max(1, points.findIndex(([at]) => at >= t));
+    const [[t0, x0], [t1, x1]] = [points[next - 1], points[next]];
+    return x0 + (x1 - x0) * (t - t0) / (t1 - t0);
+}
+
+// ─── Drawing ─────────────────────────────────────────────────────────────────
+
+const MUSIC_FONT = '"Noto Music", "Bravura", "Symbola", "Times New Roman", serif';
+
+function drawClef(ctx, clef, x, staffY, lineSpacing, color, scale = 1) {
+    const size = lineSpacing * 4 * clef.fontScale * scale;
+    const anchorY = staffY + clef.keyLineFromTop * lineSpacing;
+    ctx.fillStyle = color;
+    ctx.font = `${size}px ${MUSIC_FONT}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    // Anchor a fraction of the glyph's height on the line the clef names.
+    ctx.fillText(clef.glyph, x, anchorY + size * (0.85 - clef.anchorFrac) - clef.extraYOffset * scale);
+}
+
+function drawRest(ctx, rest, x, staffY, lineSpacing, color) {
+    const y = staffY + rest.y * lineSpacing;
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.8;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const whole = rest.fullMeasure || !rest.stem;
+    if (whole || !rest.filled) {
+        // Whole rests hang from the fourth line, half rests sit on the third.
+        const top = whole ? y - lineSpacing : y - lineSpacing * 0.5;
+        ctx.fillRect(x - lineSpacing * 0.6, top, lineSpacing * 1.2, lineSpacing * 0.5);
+    } else if (rest.flags === 0) {
+        ctx.lineWidth = lineSpacing * 0.18;
+        ctx.beginPath();
+        ctx.moveTo(x - lineSpacing * 0.25, y - lineSpacing * 1.35);
+        ctx.lineTo(x + lineSpacing * 0.3, y - lineSpacing * 0.6);
+        ctx.stroke();
+        ctx.lineWidth = lineSpacing * 0.36;
+        ctx.beginPath();
+        ctx.moveTo(x + lineSpacing * 0.24, y - lineSpacing * 0.55);
+        ctx.lineTo(x - lineSpacing * 0.12, y - lineSpacing * 0.05);
+        ctx.stroke();
+        ctx.lineWidth = lineSpacing * 0.18;
+        ctx.beginPath();
+        ctx.moveTo(x - lineSpacing * 0.14, y - lineSpacing * 0.05);
+        ctx.lineTo(x + lineSpacing * 0.35, y + lineSpacing * 0.62);
+        ctx.quadraticCurveTo(x - lineSpacing * 0.5, y + lineSpacing * 0.45, x + lineSpacing * 0.08, y + lineSpacing * 1.3);
+        ctx.stroke();
+    } else {
+        // One hook per subdivision, on a slanted stem.
+        const bottom = y + lineSpacing * (rest.flags > 1 ? 2 : 1);
+        const height = lineSpacing * (1.7 + (rest.flags - 1));
+        const stemAt = at => x + lineSpacing * 0.4 - (at - (bottom - height)) * 0.28;
+        ctx.lineWidth = lineSpacing * 0.13;
+        ctx.beginPath();
+        ctx.moveTo(stemAt(bottom - height), bottom - height);
+        ctx.lineTo(stemAt(bottom), bottom);
+        ctx.stroke();
+        for (let hook = 0; hook < rest.flags; hook++) {
+            const hookY = bottom - height + hook * lineSpacing;
+            const dotX = stemAt(hookY) - lineSpacing * 0.72;
+            ctx.beginPath();
+            ctx.arc(dotX, hookY + lineSpacing * 0.08, lineSpacing * 0.21, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.moveTo(dotX, hookY + lineSpacing * 0.24);
+            ctx.quadraticCurveTo(dotX + lineSpacing * 0.5, hookY + lineSpacing * 0.34, stemAt(hookY), hookY);
+            ctx.stroke();
+        }
+    }
+    if (rest.dotted && !rest.fullMeasure) {
+        ctx.beginPath();
+        ctx.arc(x + lineSpacing * 0.95, y - lineSpacing * 0.5, lineSpacing * 0.17, 0, Math.PI * 2);
+        ctx.fill();
+    }
+    ctx.restore();
+}
+
+function drawFlags(ctx, x, tipY, stemUp, count, lineSpacing) {
+    const dir = stemUp ? 1 : -1;
+    for (let flag = 0; flag < count; flag++) {
+        const y = tipY + flag * lineSpacing * 0.8 * dir;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.bezierCurveTo(
+            x + lineSpacing * 0.1, y + dir * lineSpacing * 0.8,
+            x + lineSpacing * 1.35, y + dir * lineSpacing * 1.1,
+            x + lineSpacing * 0.75, y + dir * lineSpacing * 2.3,
+        );
+        ctx.bezierCurveTo(
+            x + lineSpacing * 0.95, y + dir * lineSpacing * 1.4,
+            x + lineSpacing * 0.4, y + dir * lineSpacing * 1.05,
+            x, y + dir * lineSpacing * 0.85,
+        );
+        ctx.closePath();
+        ctx.fill();
+    }
+}
+
+/** Ties of a chord fan outwards; others follow the voice, or leave the middle line. */
+function tieUp(plan, chord, position) {
+    if (chord.heads.length > 1) return position >= chord.heads.length / 2;
+    return plan.chords.some(c => c.voice > 0) ? chord.voice === 0 : chord.heads[0].y <= 2;
+}
+
+/** Tapered tie between two noteheads; `up` arches it above the notes. */
+function drawTie(ctx, fromX, toX, y, up, lineSpacing) {
+    if (toX - fromX < 3) return;
+    const dir = up ? -1 : 1;
+    const arch = lineSpacing * Math.min(1, 0.45 + (toX - fromX) / 250) * dir;
+    const middle = (fromX + toX) / 2;
+    ctx.beginPath();
+    ctx.moveTo(fromX, y);
+    ctx.quadraticCurveTo(middle, y + arch * 1.6, toX, y);
+    ctx.quadraticCurveTo(middle, y + arch * 1.6 - dir * lineSpacing * 0.34, fromX, y);
+    ctx.fill();
+}
+
+function drawOrnament(ctx, kind, x, y, lineSpacing) {
+    if (kind === 'trill') {
+        ctx.font = `italic 700 ${lineSpacing * 1.6}px Georgia, serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('tr', x, y);
+        return;
+    }
+    const w = lineSpacing * 0.42;
+    ctx.lineWidth = lineSpacing * 0.24;
+    ctx.beginPath();
+    for (let i = -2; i <= 2; i++) {
+        ctx[i === -2 ? 'moveTo' : 'lineTo'](x + i * w, y + (i % 2 ? -1 : 1) * lineSpacing * 0.22);
+    }
+    ctx.stroke();
+    if (kind === 'mordent-lower') {
+        ctx.lineWidth = lineSpacing * 0.13;
+        ctx.beginPath();
+        ctx.moveTo(x, y - lineSpacing * 0.7);
+        ctx.lineTo(x, y + lineSpacing * 0.7);
+        ctx.stroke();
+    }
+}
+
+/** Draw the notes, stems, beams, rests and ties planned for one staff. */
+function drawStaffMusic(ctx, plan, { staffY, lineSpacing, area, width, beatsPerMeasure, color, theme, showStems, previous, next: following }) {
+    const headRx = lineSpacing * 0.6;
+    const headRy = lineSpacing * 0.46;
+    const headWidth = headRx * 1.86;
+    const stemWidth = Math.max(1.1, lineSpacing * 0.13);
+    const yOf = y => staffY + y * lineSpacing;
+    const xOf = beat => xAtFraction(area.points, beat / beatsPerMeasure);
+    const chordX = chord => xOf(chord.start) + chord.shift * headWidth * 1.1;
+    const stemX = chord => chordX(chord) + (chord.stemUp ? 1 : -1) * (headRx * 0.94 - stemWidth / 2);
+
+    // Ledger lines first, so noteheads sit on top of them.
+    ctx.strokeStyle = theme.ledger;
+    ctx.lineWidth = 1;
+    for (const chord of plan.chords) {
+        const lines = new Map();
+        for (const head of chord.heads) {
+            const x = chordX(chord) + head.side * headWidth;
+            const include = line => {
+                const range = lines.get(line) || [Infinity, -Infinity];
+                lines.set(line, [Math.min(range[0], x), Math.max(range[1], x)]);
+            };
+            for (let line = -1; line >= head.y; line--) include(line);
+            for (let line = 5; line <= head.y; line++) include(line);
+        }
+        for (const [line, [from, to]] of lines) {
+            ctx.beginPath();
+            ctx.moveTo(from - headRx * 1.5, yOf(line));
+            ctx.lineTo(to + headRx * 1.5, yOf(line));
+            ctx.stroke();
+        }
+    }
+
+    ctx.fillStyle = color;
+    ctx.strokeStyle = color;
+    plan.chords.forEach((chord, index) => {
+        const x = chordX(chord);
+        const leftmost = x + Math.min(...chord.heads.map(h => h.side)) * headWidth;
+        const rightmost = x + Math.max(...chord.heads.map(h => h.side)) * headWidth;
+        const dots = new Set();
+        for (const [position, head] of chord.heads.entries()) {
+            const headX = x + head.side * headWidth;
+            const y = yOf(head.y);
+            ctx.save();
+            ctx.translate(headX, y);
+            ctx.rotate(-0.34);
+            ctx.beginPath();
+            ctx.ellipse(0, 0, headRx, headRy, 0, 0, Math.PI * 2);
+            if (!head.filled) {
+                // Counter-rotated hole: thick sides, thin top and bottom.
+                ctx.ellipse(0, 0, headRx * (chord.stem ? 0.82 : 0.62), headRy * (chord.stem ? 0.5 : 0.72), chord.stem ? 0 : 0.7, 0, Math.PI * 2);
+            }
+            ctx.fill('evenodd');
+            ctx.restore();
+
+            if (head.accidental) {
+                ctx.font = `${lineSpacing * 2}px ${MUSIC_FONT}`;
+                ctx.textAlign = 'right';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(head.accidental, leftmost - headRx - lineSpacing * (0.3 + head.accidentalColumn * 0.95), y);
+            }
+            if (showStems && head.dotted) {
+                // Dots live in spaces, one per space.
+                let dotY = Number.isInteger(head.y) ? head.y - 0.5 : head.y;
+                if (dots.has(dotY)) dotY += 1;
+                dots.add(dotY);
+                ctx.beginPath();
+                ctx.arc(rightmost + headRx + lineSpacing * 0.5, yOf(dotY), lineSpacing * 0.18, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            const up = tieUp(plan, chord, position);
+            const tieY = y + (up ? -1 : 1) * lineSpacing * 0.62;
+            if (head.tieTo) {
+                const next = plan.chords.slice(index + 1).find(c => c.voice === chord.voice
+                    && c.heads.some(h => h.tieFrom && h.y === head.y));
+                drawTie(ctx, headX + headRx * 0.6, next ? chordX(next) - headRx * 0.6 : following ? width + following.area.start - headRx * 0.6 : width - 1, tieY, up, lineSpacing);
+            }
+            if (head.tieFrom && chord.start < 1e-6) {
+                // Same arc as in the previous measure, seen from this canvas.
+                const origin = previous?.staff.chords.findLast(c => c.heads.some(h => h.tieTo && h.y === head.y));
+                const from = origin
+                    ? xAtFraction(previous.area.points, origin.start / beatsPerMeasure) - previous.width + headRx * 0.6
+                    : Math.max(0, headX - lineSpacing * 2.4);
+                const arcUp = origin ? tieUp(previous.staff, origin, origin.heads.findIndex(h => h.y === head.y)) : up;
+                drawTie(ctx, from, headX - headRx * 0.6, y + (arcUp ? -1 : 1) * lineSpacing * 0.62, arcUp, lineSpacing);
+            }
+        }
+        if (chord.rolled) {
+            const waveX = leftmost - headRx - lineSpacing * (0.7 + 0.95 * chord.heads.filter(h => h.accidental).length);
+            const from = yOf(chord.top - 0.5);
+            const to = yOf(chord.bottom + 0.5);
+            ctx.lineWidth = lineSpacing * 0.16;
+            ctx.beginPath();
+            ctx.moveTo(waveX, from);
+            for (let y = from, side = 1; y < to; y += lineSpacing * 0.5, side = -side) {
+                ctx.quadraticCurveTo(waveX + side * lineSpacing * 0.4, y + lineSpacing * 0.25, waveX, y + lineSpacing * 0.5);
+            }
+            ctx.stroke();
+        }
+        if (chord.ornament) {
+            const aboveY = Math.min(chord.top - 1.1, (chord.stemUp && showStems ? chord.tip : 0) - 0.6, -0.8);
+            drawOrnament(ctx, chord.ornament, x, yOf(aboveY), lineSpacing);
+        }
+    });
+    if (!showStems) return;
+
+    for (const chord of plan.chords) {
+        if (!chord.stem) continue;
+        const x = stemX(chord);
+        const attach = chord.stemUp ? chord.bottom - 0.15 : chord.top + 0.15;
+        ctx.lineWidth = stemWidth;
+        ctx.beginPath();
+        ctx.moveTo(x, yOf(attach));
+        ctx.lineTo(x, yOf(chord.tip));
+        ctx.stroke();
+        if (!chord.beamed && chord.flags) drawFlags(ctx, x, yOf(chord.tip), chord.stemUp, chord.flags, lineSpacing);
+    }
+
+    const thickness = lineSpacing * 0.5;
+    for (const beam of plan.beams) {
+        const inward = beam.stemUp ? 1 : -1;
+        const first = beam.members[0];
+        const last = beam.members.at(-1);
+        const slope = (last.tip - first.tip) * lineSpacing / (stemX(last) - stemX(first));
+        const beamY = x => yOf(first.tip) + (x - stemX(first)) * slope;
+        for (const { level, from, to, stub } of beam.segments) {
+            const x0 = stemX(beam.members[from]) - (stub === -1 ? lineSpacing : stemWidth / 2);
+            const x1 = stemX(beam.members[to]) + (stub === 1 ? lineSpacing : stub === -1 ? 0 : stemWidth / 2);
+            const offset = inward * level * lineSpacing * 0.75;
+            ctx.beginPath();
+            ctx.moveTo(x0, beamY(x0) + offset);
+            ctx.lineTo(x1, beamY(x1) + offset);
+            ctx.lineTo(x1, beamY(x1) + offset + inward * thickness);
+            ctx.lineTo(x0, beamY(x0) + offset + inward * thickness);
+            ctx.closePath();
+            ctx.fill();
+        }
+    }
+
+    for (const rest of plan.rests) {
+        drawRest(ctx, rest, rest.fullMeasure ? (area.start + area.end) / 2 : xOf(rest.start), staffY, lineSpacing, color);
+    }
+
+    ctx.fillStyle = color;
+    ctx.strokeStyle = color;
+    for (const tuplet of plan.tuplets) {
+        const x0 = xOf(tuplet.from);
+        const x1 = xOf(tuplet.to);
+        const y = yOf(tuplet.y);
+        ctx.font = `italic 700 ${lineSpacing * 1.25}px Georgia, serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(tuplet.label, (x0 + x1) / 2, y);
+        if (tuplet.bracket && x1 > x0) {
+            const hook = lineSpacing * 0.5 * (tuplet.y < 2 ? 1 : -1);
+            const hole = lineSpacing * 0.7;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(x0 - headRx, y + hook);
+            ctx.lineTo(x0 - headRx, y);
+            ctx.lineTo((x0 + x1) / 2 - hole, y);
+            ctx.moveTo((x0 + x1) / 2 + hole, y);
+            ctx.lineTo(x1 + headRx, y);
+            ctx.lineTo(x1 + headRx, y + hook);
+            ctx.stroke();
+        }
+    }
 }
 
 /**
- * Resolve the staff line spacing exactly as renderMeasure does, given the
- * canvas height. Exported so the React layer can compute a page-wide
- * headerWidth that matches the renderer without guessing.
- */
-export function computeLineSpacing({ height: h, isLandscape = false, dp = (n) => n }) {
-    const numAreaH  = dp(STAFF_NUM_AREA_DP);
-    const topPad    = numAreaH + dp(8);
-    const bottomPad = dp(STAFF_BOTTOM_PAD_DP);
-    const totalAvail = h - topPad - bottomPad;
-    const staffHMax = isLandscape ? dp(STAFF_H_MAX_LANDSCAPE_DP) : dp(STAFF_H_MAX_DP);
-    const HEADROOM_STEPS = 7;
-    const headroomUnitsPerStaff = HEADROOM_STEPS / 2;
-    return Math.max(
-        dp(7),
-        Math.min(totalAvail / (10 + 2 * headroomUnitsPerStaff), staffHMax / 4),
-    );
-}
-
-// ─── Pure render function (canvas 2D context) ────────────────────────────────
-
-/**
- * Render a single measure on a 2D canvas context. Coordinates are in physical
- * pixels — callers handle devicePixelRatio scaling by scaling the context
- * before calling.
+ * Draw one measure. All engraving decisions come from `plan` (planMeasure) and
+ * all vertical positions from `layout` (layoutSystem); this only paints.
  *
- * Pixel-fidelity port of GrandStaffCanvas in LearningScreen.kt.
- *
- * @param {CanvasRenderingContext2D} ctx
+ * @param {CanvasRenderingContext2D} ctx - already scaled for devicePixelRatio
  * @param {object} opts
- *   - width, height: canvas dimensions in CSS px
- *   - measureNumber: 1-based for display
- *   - melodyNotes, chordNotes: arrays of { pitch, startTime, duration }
- *   - beatsPerMeasure: usually 4
- *   - useFlats: bool — affects diatonic step for black keys
- *   - showClefs: bool — first measure of a phrase typically shows them
- *   - isPlaying: bool — highlights background indigo
- *   - isFocused: bool — subtle white background
- *   - clefMode: 'STANDARD' | 'TREBLE_X2' | 'AUTO'
- *   - upperOctaveShift, lowerOctaveShift: diatonic shifts (multiples of 7)
- *   - keySig: { root, isMinor, useFlats } or { note, mode }
- *   - isLandscape: bool
- *   - dp: function (n) => px — scales dp to canvas px (handles DPR + density)
- *   - showStems: bool — when false, skip stems/flags/augmentation dots (default true)
- *   - showTimeSig: bool — draw the time signature after the armure (first system only)
- *   - timeSignature: { numerator, denominator } — defaults to 4/4
- *   - headerWidth: number — explicit px offset at which the musical content
- *       begins on showClefs measures. When provided it OVERRIDES the locally
- *       computed header so the React layer can share ONE page-wide header
- *       (including the first-system time signature) across every system, giving
- *       a pixel-equal 4-column grid. When omitted, the header is computed
- *       locally (back-compat: standalone renders still look right).
+ *   - width: canvas width in CSS px
+ *   - plan, layout: see utils/engraving.js
+ *   - headerWidth: px reserved for the clef zone (0 when showClefs is false)
+ *   - nextClefs: [upper, lower] clefs announced before the closing barline
+ *   - upperOctaveShift, lowerOctaveShift: diatonic shifts, for the 8va label
+ *   - showStems: false hides stems, beams, dots and rests (simplified view)
+ *   - finalBar: draw the closing double bar
+ *   - previous, next: neighbours on the same line, `{ plan, area, width }`, so
+ *     that a tie crossing a barline is one arc
  */
 export function renderMeasure(ctx, opts) {
     const {
-        width: w,
-        height: h,
-        measureNumber,
-        melodyNotes = [],
-        chordNotes = [],
-        beatsPerMeasure = 4,
-        measureStart = 0,
-        useFlats = false,
-        showClefs = false,
-        isPlaying = false,
-        isFocused = false,
-        clefMode = 'STANDARD',
-        upperOctaveShift = 0,
-        lowerOctaveShift = 0,
-        keySig = null,
-        isLandscape = false,
-        dp = (n) => n, // 1 dp = 1 px by default
-        theme = DEFAULT_SHEET_THEME,
-        showStems = true,
-        showTimeSig = false,
-        timeSignature = null,
-        headerWidth = null,
+        width, plan, layout, measureNumber,
+        beatsPerMeasure = 4, keySig = null, timeSignature = null,
+        showClefs = false, showTimeSig = false, headerWidth = 0, nextClefs = [null, null],
+        upperOctaveShift = 0, lowerOctaveShift = 0,
+        theme = DEFAULT_SHEET_THEME, showStems = true, finalBar = false, previous = null, next = null,
     } = opts;
     const T = theme || DEFAULT_SHEET_THEME;
+    const { lineSpacing, upperY, lowerY } = layout;
+    const bottomY = lowerY + 4 * lineSpacing;
+    const area = computeNoteArea({ width, lineSpacing, plan, headerWidth, clefChange: nextClefs.some(Boolean), beatsPerMeasure });
+    const shifts = [upperOctaveShift, lowerOctaveShift];
 
-    // Background
-    if (isPlaying) {
-        ctx.fillStyle = 'rgba(99, 102, 241, 0.10)';
-        ctx.fillRect(0, 0, w, h);
-    } else if (isFocused) {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
-        ctx.fillRect(0, 0, w, h);
-    }
-
-    const numAreaH  = dp(STAFF_NUM_AREA_DP);
-    const topPad    = numAreaH + dp(8);
-    const bottomPad = dp(STAFF_BOTTOM_PAD_DP);
-
-    const totalAvail   = h - topPad - bottomPad;
-    const staffHMax    = isLandscape ? dp(STAFF_H_MAX_LANDSCAPE_DP) : dp(STAFF_H_MAX_DP);
-    // Reserve vertical headroom above the treble staff and below the bass staff
-    // so notes (+ ledger lines + accidentals) that sit outside the staves —
-    // e.g. C#2, well below the bass staff — aren't clipped by the canvas edge.
-    // HEADROOM_STEPS counts ledger *steps* (half a line spacing each); 7 steps ≈
-    // 3.5 ledger lines of clearance on each side. The staff block is
-    // 10 line-spacings tall (2 staves of 4 + a 2-spacing gap), so the headroom
-    // budget on each side is HEADROOM_STEPS/2 line-spacings.
-    const HEADROOM_STEPS = 7;
-    const headroomUnitsPerStaff = HEADROOM_STEPS / 2; // in line-spacings, per side
-    // Solve for the largest lineSpacing whose staves + both headroom margins fit
-    // the available height: 10·ls (staves) + 2·headroom·ls ≤ totalAvail.
-    // Enforce a minimum of dp(7) so stems (3.2·ls ≈ 22 px) and noteheads remain
-    // readable on compact mobile canvases (h=132 px).  At this floor the staves
-    // still fit: topPad(30) + 10·7(70) + bottomPad(8) = 108 px < 132 px, with the
-    // leftover split evenly as narrower-but-sufficient ledger-line headroom.
-    const lineSpacing  = Math.max(
-        dp(7),
-        Math.min(
-            totalAvail / (10 + 2 * headroomUnitsPerStaff),
-            staffHMax / 4,
-        ),
-    );
-    const staffH       = lineSpacing * 4;
-    const gap          = lineSpacing * 2; // exactly 2 line spacings — middle C falls between staves
-    const totalStavesH = staffH * 2 + gap;
-    const stavesOriginY = topPad + (totalAvail - totalStavesH) / 2;
-
-    const showKeySig = showClefs && clefMode !== 'AUTO';
-    const numAccidentals = showKeySig ? keySignatureAccidentalCount(keySig) : 0;
-    const accStep = accStepPx(dp);  // horizontal step between key-sig accidentals
-    const ksW = keySigBlockWidth(numAccidentals, dp);
-    const pureClefW = showClefs ? clefGlyphZoneWidth(staffH, dp) : 0;
-    const showTS = showClefs && showTimeSig;
-    // X (relative to staff left) where the time signature is drawn, after the
-    // clef glyph + armure.
-    const tsX = pureClefW + ksW + dp(2);
-    // The header zone reserved before the musical content on showClefs measures.
-    // Prefer the caller-supplied page-wide headerWidth (keeps the 4-column grid
-    // identical across every system) and fall back to a locally computed one.
-    const localHeader = showClefs
-        ? computeHeaderWidth({ lineSpacing, keySig, showTimeSig: showTS, clefMode, dp })
-        : 0;
-    const headerW = showClefs ? (headerWidth != null ? headerWidth : localHeader) : 0;
-    const barPad = dp(10);
-    const dotR = lineSpacing * (isLandscape ? 0.45 : 0.42);
-
-    // Resolve clefs + note assignment
-    let upperClef, lowerClef, upperNotes, lowerNotes;
-    if (clefMode === 'STANDARD') {
-        upperClef = TREBLE_CLEF; lowerClef = BASS_CLEF;
-        upperNotes = melodyNotes; lowerNotes = chordNotes;
-    } else if (clefMode === 'TREBLE_X2') {
-        upperClef = TREBLE_CLEF; lowerClef = TREBLE_CLEF;
-        upperNotes = melodyNotes; lowerNotes = chordNotes;
-    } else { // AUTO
-        upperClef = selectClef(melodyNotes, useFlats);
-        lowerClef = selectClef(chordNotes, useFlats);
-        upperNotes = melodyNotes; lowerNotes = chordNotes;
-    }
-
-    // Measure number (top center)
-    ctx.fillStyle = isPlaying ? T.accent : T.measureNum;
-    ctx.font = `${isPlaying ? '600 ' : '500 '}${dp(12)}px "IBM Plex Mono", ui-monospace, monospace`;
-    ctx.textAlign = 'center';
+    ctx.fillStyle = T.measureNum;
+    ctx.font = '500 11px "IBM Plex Mono", ui-monospace, monospace';
+    ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillText(`${measureNumber}`, w / 2, dp(5));
+    ctx.fillText(`${measureNumber}`, 3, 4);
 
-    // Left bracket
-    const bracketX = isLandscape ? 0 : dp(1);
-    ctx.strokeStyle = T.bracket;
-    ctx.lineWidth = dp(2.5);
-    ctx.beginPath();
-    ctx.moveTo(bracketX, stavesOriginY);
-    ctx.lineTo(bracketX, stavesOriginY + totalStavesH);
-    ctx.stroke();
-
-    // Draw both staves
-    const staffTops = [stavesOriginY, stavesOriginY + staffH + gap];
-    const staffClefs = [upperClef, lowerClef];
-    const staffNotes = [
-        upperNotes.map(n => ({ note: n, color: T.melody })),
-        lowerNotes.map(n => ({ note: n, color: T.chords })),
-    ];
-    const staffShifts = [upperOctaveShift, lowerOctaveShift];
-
-    for (let si = 0; si < 2; si++) {
-        const clef = staffClefs[si];
-        const lineTop = staffTops[si];
-        const topDiatonic = clef.lines[clef.lines.length - 1];
-        const bottomDiatonic = clef.lines[0];
-
-        // Staff lines (5). The hand-coloured "key line" of the old design read
-        // as a noisy stripe through the staff — hand identity now comes from
-        // the notehead colour, so all lines are neutral and uniform. The clef's
-        // anchor line gets a barely-stronger weight for a subtle reference.
-        for (let li = 0; li <= 4; li++) {
-            const y = lineTop + li * lineSpacing;
-            const lineDiatonic = clef.lines[4 - li];
-            const isKey = lineDiatonic === clef.keyDiatonic;
-            ctx.strokeStyle = isKey ? T.staffLineKey : T.staffLine;
-            ctx.globalAlpha = 1;
-            ctx.lineWidth = isKey ? dp(1.1) : dp(0.9);
+    [upperY, lowerY].forEach((staffY, si) => {
+        const { clef } = plan[si];
+        ctx.strokeStyle = T.staffLine;
+        ctx.lineWidth = 1;
+        for (let line = 0; line <= 4; line++) {
             ctx.beginPath();
-            ctx.moveTo(bracketX + dp(2), y);
-            ctx.lineTo(w, y);
+            ctx.moveTo(0, staffY + line * lineSpacing);
+            ctx.lineTo(width, staffY + line * lineSpacing);
             ctx.stroke();
         }
-        ctx.globalAlpha = 1;
 
-        // Clef glyph
         if (showClefs) {
-            const clefFontPx = staffH * clef.fontScale;
-            ctx.fillStyle = T.clef;
-            ctx.font = `${clefFontPx}px "Noto Music", "Bravura", "Symbola", "Times New Roman", serif`;
-            ctx.textAlign = 'left';
-            ctx.textBaseline = 'alphabetic';
-            const clefMetrics = ctx.measureText(clef.glyph);
-            // Use approx 1.0 of font px as height since canvas TextMetrics height varies.
-            const clefHeight = clefFontPx;
-            const keyY = lineTop + clef.keyLineFromTop * lineSpacing;
-            const bassAdj = clef.name === 'Fa' ? (isLandscape ? dp(2) : dp(1)) : 0;
-            // We want the clef anchor point (a fraction of its height) on keyY.
-            // Convert from top-left baseline math: drawY (baseline) = clefY + height
-            const clefTopY = keyY - clefHeight * clef.anchorFrac - dp(clef.extraYOffset) + bassAdj;
-            const clefBaselineY = clefTopY + clefHeight * 0.85; // approx baseline offset for glyphs
-            const clefX = Math.max((pureClefW - clefMetrics.width) / 2, dp(2));
-            ctx.fillText(clef.glyph, clefX, clefBaselineY);
-
-            // Key signature accidentals
-            if (numAccidentals > 0 && keySig) {
-                const ks = toKotlinKeySig(keySig);
-                const isTreble = clef.name === 'Sol';
-                const positions = ks.useFlats
-                    ? (isTreble ? TREBLE_FLAT_POS : BASS_FLAT_POS)
-                    : (isTreble ? TREBLE_SHARP_POS : BASS_SHARP_POS);
-                const accLabel = ks.useFlats ? '♭' : '♯';
+            drawClef(ctx, clef, 5, staffY, lineSpacing, T.clef);
+            const key = toKotlinKeySig(keySig);
+            const count = keySignatureAccidentalCount(keySig);
+            const clefWidth = clefZoneWidth(lineSpacing);
+            if (count > 0) {
+                const treble = clef === TREBLE_CLEF;
+                const positions = key.useFlats
+                    ? (treble ? TREBLE_FLAT_POS : BASS_FLAT_POS)
+                    : (treble ? TREBLE_SHARP_POS : BASS_SHARP_POS);
                 ctx.fillStyle = T.keySig;
-                ctx.font = `${lineSpacing * 1.9}px "Noto Music", "Bravura", "Times New Roman", serif`;
+                ctx.font = `${lineSpacing * 2.1}px ${MUSIC_FONT}`;
                 ctx.textAlign = 'left';
                 ctx.textBaseline = 'middle';
-                for (let i = 0; i < numAccidentals; i++) {
-                    const d = positions[i];
-                    const ax = pureClefW + dp(3) + i * accStep;
-                    const ay = lineTop + (topDiatonic - d) * (lineSpacing / 2);
-                    ctx.fillText(accLabel, ax, ay);
+                for (let i = 0; i < count; i++) {
+                    ctx.fillText(key.useFlats ? '♭' : '♯', clefWidth + i * KEY_SIGNATURE_STEP * lineSpacing,
+                        staffY + (clef.lines.at(-1) - positions[i]) * lineSpacing / 2);
                 }
             }
-
-            // Time signature — stacked numerator/denominator, centered on this
-            // staff, after the armure. First system only (showTS).
-            if (showTS) {
-                const num = timeSignature?.numerator ?? beatsPerMeasure ?? 4;
-                const den = timeSignature?.denominator ?? 4;
-                const staffMidY = lineTop + 2 * lineSpacing; // middle (3rd) line
+            if (showTimeSig) {
+                const x = clefWidth + keySignatureWidth(count, lineSpacing) + timeSignatureWidth(lineSpacing) / 2;
                 ctx.fillStyle = T.keySig;
-                ctx.font = `bold ${lineSpacing * 2}px "Times New Roman", Georgia, serif`;
+                ctx.font = `bold ${lineSpacing * 2.5}px "Times New Roman", Georgia, serif`;
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
-                const digitCenterX = tsX + timeSigZoneWidth(lineSpacing, dp) / 2 - dp(3);
-                // numerator above the middle line, denominator below — each pair
-                // half spans roughly one line-spacing from the centre.
-                ctx.fillText(String(num), digitCenterX, staffMidY - lineSpacing);
-                ctx.fillText(String(den), digitCenterX, staffMidY + lineSpacing);
+                ctx.fillText(String(timeSignature?.numerator ?? beatsPerMeasure), x, staffY + lineSpacing * 1.08);
+                ctx.fillText(String(timeSignature?.denominator ?? 4), x, staffY + lineSpacing * 3.08);
             }
-        }
-
-        // Octave shift label
-        const octShift = staffShifts[si];
-        if (showClefs && octShift !== 0) {
-            const lbl = octaveShiftLabel(octShift);
-            if (lbl) {
+            const defaultClef = si === 0 ? TREBLE_CLEF : BASS_CLEF;
+            const label = clef === defaultClef ? octaveShiftLabel(shifts[si]) : '';
+            if (label) {
                 ctx.fillStyle = T.measureNum;
-                ctx.font = `700 ${dp(9)}px system-ui, sans-serif`;
+                ctx.font = '700 9px system-ui, sans-serif';
                 ctx.textAlign = 'left';
-                ctx.textBaseline = 'top';
-                const labelY = octShift > 0
-                    ? lineTop + 4 * lineSpacing + dp(3)
-                    : lineTop - dp(9) - dp(2);
-                ctx.fillText(lbl, dp(2), labelY);
+                ctx.textBaseline = 'middle';
+                ctx.fillText(label, 2, shifts[si] > 0 ? staffY + 5.4 * lineSpacing : staffY - 1.4 * lineSpacing);
             }
         }
+        if (nextClefs[si]) drawClef(ctx, nextClefs[si], width - lineSpacing * 2.1, staffY, lineSpacing, T.clef, 0.68);
 
-        // Notes — duration-aware engraving.
-        const color = si === 0 ? T.melody : T.chords;
-        const headRx = dotR * 1.08;                            // notehead radii
-        const headRy = dotR * 0.84;
-        // Musical content begins after the header zone (clef + armure + time
-        // signature) on showClefs measures, and after a small inset on the
-        // rest. A consistent left inset (room for the first notehead) is added
-        // beyond the header so noteheads never sit on the start barline, while
-        // every measure's musical SPAN stays equal for a clean column grid.
-        const leftPad = barPad + dotR * 2;
-        const noteAreaStart = headerW + leftPad;
-        const noteAreaEnd = w - barPad - dotR;
+        drawStaffMusic(ctx, plan[si], {
+            staffY, lineSpacing, area, width, beatsPerMeasure, theme: T, showStems, next,
+            previous: previous && { ...previous, staff: previous.plan[si] },
+            color: si === 0 ? T.melody : T.chords,
+        });
+    });
 
-        const xForTime = (startTime) => {
-            const frac = Math.max(0, Math.min(1, (startTime - measureStart) / beatsPerMeasure));
-            return noteAreaStart + frac * (noteAreaEnd - noteAreaStart);
-        };
-        const yForDiatonic = (d) => lineTop + (topDiatonic - d) * (lineSpacing / 2);
-
-        // Infer musical voices before converting time to pixels. A shared stem
-        // requires the same onset and duration; zoom must never merge voices.
-        const voices = buildStaffVoices(staffNotes[si].map((item) => item.note), measureStart, beatsPerMeasure);
-        const voiceChords = voices.flatMap((voice) => voice.chords.map((chord) => ({ voice: voice.index, chord })))
-            .sort((a, b) => a.chord.startTime - b.chord.startTime || a.voice - b.voice);
-
-        const drawLedgers = (x, d, headDx = 0) => {
-            ctx.strokeStyle = T.ledger;
-            ctx.lineWidth = dp(1);
-            // Cover the notehead even when it's been offset to the other side of
-            // the stem (chord seconds): widen toward the offset direction.
-            const lx0 = Math.min(x, x + headDx) - headRx - dp(2);
-            const lx1 = Math.max(x, x + headDx) + headRx + dp(2);
-            if (d > topDiatonic + 1) {
-                for (let ld = topDiatonic + 2; ld <= d; ld += 2) {
-                    const ly = yForDiatonic(ld);
-                    ctx.beginPath(); ctx.moveTo(lx0, ly); ctx.lineTo(lx1, ly); ctx.stroke();
-                }
-            }
-            if (d < bottomDiatonic - 1) {
-                for (let ld = bottomDiatonic - 2; ld >= d; ld -= 2) {
-                    const ly = yForDiatonic(ld);
-                    ctx.beginPath(); ctx.moveTo(lx0, ly); ctx.lineTo(lx1, ly); ctx.stroke();
-                }
-            }
-        };
-
-        // Draw an oval notehead, filled or hollow. Slightly italicised look via
-        // rotation gives the engraved feel without a music font.
-        const drawHead = (x, y, filled, dx = 0) => {
-            ctx.save();
-            ctx.translate(x + dx, y);
-            ctx.rotate(-0.32);
-            ctx.beginPath();
-            ctx.ellipse(0, 0, headRx, headRy, 0, 0, Math.PI * 2);
-            if (filled) {
-                ctx.fillStyle = color;
-                ctx.fill();
-            } else {
-                ctx.lineWidth = dp(1.7);
-                ctx.strokeStyle = color;
-                ctx.stroke();
-            }
-            ctx.restore();
-        };
-
-        const drawDot = (x, y, d) => {
-            // Place the augmentation dot to the right, nudged into the nearest
-            // space if the note sits on a line.
-            const onLine = ((topDiatonic - d) % 2) === 0;
-            const dy = onLine ? -lineSpacing / 2 : 0;
-            ctx.fillStyle = color;
-            ctx.beginPath();
-            ctx.arc(x + headRx + dp(4), y + dy, dp(1.6), 0, Math.PI * 2);
-            ctx.fill();
-        };
-
-        // Mobile stem-length scaling: on compact canvases (lineSpacing at/near
-        // the dp(7) floor) a 3.2× stem reads as comically tall. Shorten it.
-        const isCompact = lineSpacing <= dp(8);
-        const STEM_FACTOR = isCompact ? 2.6 : 3.2;   // × lineSpacing
-        const MIN_STEM_FACTOR = isCompact ? 2.1 : 2.5; // minimum interior stem in beams
-
-        // ── Pass 1: build one chord-item per onset (sorted bottom→top notes),
-        // render noteheads / ledgers / dots / accidentals (always — both modes).
-        const chordItems = [];
-        const accidentalFor = createAccidentalState(clefMode !== 'AUTO' ? keySig : null);
-        for (const { voice, chord } of voiceChords) {
-            const items = chord.notes.map((note) => {
-                const midi = normalizePitch(note.pitch);
-                if (midi == null) return null;
-                const spelled = spellMidiForStaff(midi, keySig, useFlats);
-                const d = spelled.diatonic + octShift;
-                return {
-                    note, midi, d, spelled,
-                    x: xForTime(note.startTime ?? 0),
-                    y: yForDiatonic(d),
-                    dur: classifyDuration(note.duration ?? 1),
-                };
-            }).filter(Boolean).sort((a, b) => a.d - b.d); // bottom → top
-            if (!items.length) continue;
-
-            const x = items[0].x;
-            // DEFAULT stem direction: upper staff (si===0, melody/MD) → stems UP;
-            // lower staff (si===1, chords/MG) → stems DOWN.
-            let stemUp = voice % 2 === 0 ? si === 0 : si !== 0;
-            const anyStem = items.some((it) => it.dur.stem);
-            const maxFlags = items.reduce((m, it) => Math.max(m, it.dur.flags), 0);
-            const topY = items[items.length - 1].y; // smallest y (highest note)
-            const botY = items[0].y;                 // largest y (lowest note)
-
-            // ANTI-OVERLAP: compute where the stem tip would land with the default
-            // direction and flip if it would exit the drawable zone.
-            //   - Top guard: stavesOriginY − dp(4)  (just above the top staff line,
-            //     stays clear of the measure-number label area at y ≈ dp(5..17)).
-            //   - Bottom guard: h − dp(4)  (near the canvas bottom edge).
-            // The guard is a small fixed margin; dp(4) keeps it off the pixel edge
-            // without eating into the legit headroom that already sits above/below.
-            if (anyStem) {
-                const stemGuardTop    = stavesOriginY - dp(4);
-                const stemGuardBottom = h - dp(4);
-                const tipUp   = topY - lineSpacing * STEM_FACTOR;
-                const tipDown = botY + lineSpacing * STEM_FACTOR;
-                if (stemUp && tipUp < stemGuardTop)    stemUp = false; // flip to down
-                if (!stemUp && tipDown > stemGuardBottom) stemUp = true; // flip to up
-            }
-
-            // Chord seconds: any two ADJACENT diatonic steps (|Δd| == 1) would
-            // print their oval heads on top of each other. Standard engraving
-            // displaces one head to the OTHER side of the stem. With stem up the
-            // UPPER note of each colliding pair moves to the RIGHT of the stem;
-            // with stem down the LOWER note moves to the LEFT. We walk
-            // bottom→top and, whenever the current note sits on the step right
-            // next to the previous (un-displaced) one, displace it — so runs of
-            // clustered seconds alternate sides cleanly.
-            const headDx = new Array(items.length).fill(0);
-            const offset = headRx * 1.7; // full notehead width to the other side
-            for (let k = 1; k < items.length; k++) {
-                if (headDx[k - 1] === 0 && Math.abs(items[k].d - items[k - 1].d) === 1) {
-                    // Displace the member that belongs on the far side of the stem.
-                    if (stemUp) headDx[k] = offset;       // upper note → right
-                    else headDx[k - 1] = -offset;         // lower note → left
-                }
-            }
-
-            // Ledger lines + noteheads + dots + per-note accidentals. Each note
-            // uses its OWN duration's head style (hollow half, filled quarter+).
-            for (let k = 0; k < items.length; k++) {
-                const it = items[k];
-                const dx = headDx[k];
-                drawLedgers(x, it.d, dx);
-                drawHead(x, it.y, it.dur.filled, dx);
-                if (showStems && it.dur.dotted) drawDot(x + dx, it.y, it.d);
-                if (it.note.tieFromPrevious || it.note.tieToNext) {
-                    const headX = x + dx;
-                    const y = it.y + headRy + dp(2);
-                    const fromX = it.note.tieFromPrevious
-                        ? Math.max(bracketX + dp(2), headX - dp(11))
-                        : headX + headRx;
-                    const toX = it.note.tieToNext ? noteAreaEnd : headX - headRx;
-                    if (toX > fromX + dp(2)) {
-                        ctx.strokeStyle = color;
-                        ctx.lineWidth = dp(1);
-                        ctx.beginPath();
-                        ctx.moveTo(fromX, y);
-                        ctx.quadraticCurveTo((fromX + toX) / 2, y + dp(5), toX, y);
-                        ctx.stroke();
-                    }
-                }
-                const accidental = accidentalFor(it.spelled);
-                if (accidental) {
-                    ctx.fillStyle = color;
-                    ctx.font = `${lineSpacing * 1.3}px "Noto Music", "Bravura", "Times New Roman", serif`;
-                    ctx.textAlign = 'right';
-                    ctx.textBaseline = 'middle';
-                    ctx.fillText(accidental, x + Math.min(0, dx) - headRx - dp(3), it.y);
-                }
-            }
-
-            chordItems.push({
-                x, stemUp, anyStem, maxFlags, topY, botY, color,
-                voice,
-                startBeat: (items[0].note.startTime ?? 0) - measureStart,
-                durationBeats: items[0].note.duration ?? 1,
-            });
-        }
-
-        // Rests are derived per inferred voice. Render only exact standard or
-        // dotted values; expressive residuals are preserved in data and omitted
-        // rather than rounded into a false rhythm.
-        if (showStems) {
-            for (const voice of voices) {
-                const rests = splitStaffRests(voice.rests, timeSignature || { numerator: beatsPerMeasure, denominator: 4 }, measureStart)
-                    .filter((rest) => rest.notatable);
-                for (const rest of rests) {
-                    const dur = classifyDuration(rest.duration);
-                    const centerBeat = rest.fullMeasure
-                        ? measureStart + beatsPerMeasure / 2
-                        : rest.startTime + rest.duration / 2;
-                    const rx = xForTime(centerBeat);
-                    const voiceOffset = voice.index % 2 === 0 ? -lineSpacing * 0.25 : lineSpacing * 0.55;
-                    const ry = lineTop + 2 * lineSpacing + voiceOffset;
-                    drawRestSymbol(ctx, rx, ry, dur, rest.fullMeasure, color, lineSpacing);
-                    if (dur.dotted && !rest.fullMeasure) {
-                        ctx.save();
-                        ctx.fillStyle = color;
-                        ctx.globalAlpha = 0.72;
-                        ctx.beginPath();
-                        ctx.arc(rx + lineSpacing * 0.8, ry, dp(1.3), 0, Math.PI * 2);
-                        ctx.fill();
-                        ctx.restore();
-                    }
-                }
-            }
-        }
-
-        // ── Pass 2: stems + flags + beams (detailed mode only).
-        if (!showStems) continue;
-
-        // Beamable items: have a stem AND >= 1 flag (eighth or shorter).
-        const beamable = chordItems
-            .filter((ci) => ci.anyStem && ci.maxFlags >= 1)
-            .sort((a, b) => a.startBeat - b.startBeat);
-        const beamIndexSet = new Set();
-        const groupsOfIdx = computeBeamGroups(
-            beamable.map((ci) => ({
-                startBeat: ci.startBeat,
-                durationBeats: ci.durationBeats,
-                flags: ci.maxFlags,
-                voice: ci.voice,
-            })),
-            timeSignature || { numerator: beatsPerMeasure, denominator: 4 },
-        );
-
-        // Helper: draw a single (non-beamed) chord's shared stem.
-        const drawStem = (ci) => {
-            const stemX = ci.stemUp ? ci.x + headRx - dp(0.5) : ci.x - headRx + dp(0.5);
-            const yAttach = ci.stemUp ? ci.botY - headRy : ci.topY + headRy;
-            const yTip = ci.stemUp
-                ? ci.topY - lineSpacing * STEM_FACTOR
-                : ci.botY + lineSpacing * STEM_FACTOR;
-            ctx.strokeStyle = ci.color;
-            ctx.lineWidth = dp(1.5);
-            ctx.beginPath();
-            ctx.moveTo(stemX, yAttach);
-            ctx.lineTo(stemX, yTip);
-            ctx.stroke();
-        };
-
-        const drawFlags = (ci) => {
-            const stemX = ci.stemUp ? ci.x + headRx - dp(0.5) : ci.x - headRx + dp(0.5);
-            const yTip = ci.stemUp
-                ? ci.topY - lineSpacing * STEM_FACTOR
-                : ci.botY + lineSpacing * STEM_FACTOR;
-            const dir = ci.stemUp ? 1 : -1;
-            ctx.fillStyle = ci.color;
-            for (let f = 0; f < ci.maxFlags; f++) {
-                const fy = yTip + f * lineSpacing * 0.9 * dir;
-                ctx.beginPath();
-                ctx.moveTo(stemX, fy);
-                ctx.quadraticCurveTo(
-                    stemX + dp(7), fy + dir * lineSpacing * 0.5,
-                    stemX + dp(5), fy + dir * lineSpacing * 1.3,
-                );
-                ctx.quadraticCurveTo(
-                    stemX + dp(6), fy + dir * lineSpacing * 0.6,
-                    stemX, fy + dir * lineSpacing * 0.35,
-                );
-                ctx.closePath();
-                ctx.fill();
-            }
-        };
-
-        // Render beamed groups; remember which chord-items they consume.
-        const dominantHandColor = color; // staff color (treble=melody, bass=chords)
-        for (const grp of groupsOfIdx) {
-            if (grp.length < 2) continue; // singletons fall through to flag path
-            const members = grp.map((idx) => beamable[idx]);
-            members.forEach((m) => beamIndexSet.add(m));
-
-            // DEFAULT beam stem direction: upper staff (si===0) → up, lower → down.
-            // ANTI-OVERLAP: after computing the beam extent (post slope-clamp + shove),
-            // flip the whole group if the beam tips would exit the drawable zone.
-            //   - Top guard: stavesOriginY − dp(4)
-            //   - Bottom guard: h − dp(4)
-            let grpStemUp = members[0].voice % 2 === 0 ? si === 0 : si !== 0;
-
-            // Helper: compute beam geometry (slope-clamped + shoved) for a given direction.
-            const computeBeam = (stemUpDir) => {
-                const dirSign = stemUpDir ? -1 : 1;
-                const stemXOfDir = (m) => (stemUpDir ? m.x + headRx - dp(0.5) : m.x - headRx + dp(0.5));
-                const headYOfDir = (m) => (stemUpDir ? m.topY : m.botY);
-                const xF = stemXOfDir(members[0]);
-                const xL = stemXOfDir(members[members.length - 1]);
-                let tF = headYOfDir(members[0]) + dirSign * lineSpacing * STEM_FACTOR;
-                let tL = headYOfDir(members[members.length - 1]) + dirSign * lineSpacing * STEM_FACTOR;
-                // Slope clamp
-                const maxSlopeB = 0.5 * lineSpacing;
-                const dyB = tL - tF;
-                if (Math.abs(dyB) > maxSlopeB) {
-                    const target = Math.sign(dyB) * maxSlopeB;
-                    const lenF = Math.abs(tF - headYOfDir(members[0]));
-                    const lenL = Math.abs(tL - headYOfDir(members[members.length - 1]));
-                    if (lenF <= lenL) { tF = tL - target; } else { tL = tF + target; }
-                }
-                const beamAt = (bx) => {
-                    if (xL === xF) return tF;
-                    return tF + (bx - xF) / (xL - xF) * (tL - tF);
-                };
-                // Min-stem shove
-                const minStemB = lineSpacing * MIN_STEM_FACTOR;
-                let guardB = 0;
-                for (;;) {
-                    let worst = 0;
-                    for (const m of members) {
-                        const len = Math.abs(beamAt(stemXOfDir(m)) - headYOfDir(m));
-                        if (len < minStemB) worst = Math.max(worst, minStemB - len);
-                    }
-                    if (worst <= 0.01 || guardB++ > 8) break;
-                    tF += dirSign * worst; tL += dirSign * worst;
-                }
-                return { xF, xL, tF, tL, beamAt, stemXOf: stemXOfDir, headYOf: headYOfDir };
-            };
-
-            // Compute with default direction, then check anti-overlap bounds.
-            let beam = computeBeam(grpStemUp);
-            {
-                const stemGuardTop    = stavesOriginY - dp(4);
-                const stemGuardBottom = h - dp(4);
-                const beamTop    = Math.min(beam.tF, beam.tL);
-                const beamBottom = Math.max(beam.tF, beam.tL);
-                if (grpStemUp && beamTop < stemGuardTop) {
-                    grpStemUp = false;
-                    beam = computeBeam(false);
-                } else if (!grpStemUp && beamBottom > stemGuardBottom) {
-                    grpStemUp = true;
-                    beam = computeBeam(true);
-                }
-            }
-
-            const { xF: xFirst, xL: xLast, beamAt: beamYAt, stemXOf } = beam;
-
-            // Beam endpoints.
-            const yBeamFirst = beamYAt(xFirst);
-            const yBeamLast = beamYAt(xLast);
-
-            // Draw interior stems to the beam line.
-            ctx.strokeStyle = dominantHandColor;
-            ctx.lineWidth = dp(1.5);
-            for (const m of members) {
-                const sx = stemXOf(m);
-                const yAttach = grpStemUp ? m.botY - headRy : m.topY + headRy;
-                ctx.beginPath();
-                ctx.moveTo(sx, yAttach);
-                ctx.lineTo(sx, beamYAt(sx));
-                ctx.stroke();
-            }
-
-            // PRIMARY beam — filled parallelogram, thickness 0.5·lineSpacing.
-            const beamTh = lineSpacing * 0.5;
-            // beam thickness grows from the tip toward the noteheads (inward).
-            const inward = grpStemUp ? 1 : -1; // +y is inward for up-stems
-            ctx.fillStyle = dominantHandColor;
-            ctx.beginPath();
-            ctx.moveTo(xFirst, yBeamFirst);
-            ctx.lineTo(xLast, yBeamLast);
-            ctx.lineTo(xLast, yBeamLast + inward * beamTh);
-            ctx.lineTo(xFirst, yBeamFirst + inward * beamTh);
-            ctx.closePath();
-            ctx.fill();
-
-            // SECONDARY beams (sixteenths): parallel beam 0.75·lineSpacing inward,
-            // spanning adjacent runs where BOTH items have flags >= 2; isolated
-            // sixteenths get a short stub toward their nearest neighbour.
-            const secOff = inward * lineSpacing * 0.75;
-            const secY = (x) => beamYAt(x) + secOff;
-            const drawSecSeg = (xa, xb) => {
-                ctx.beginPath();
-                ctx.moveTo(xa, secY(xa));
-                ctx.lineTo(xb, secY(xb));
-                ctx.lineTo(xb, secY(xb) + inward * beamTh);
-                ctx.lineTo(xa, secY(xa) + inward * beamTh);
-                ctx.closePath();
-                ctx.fill();
-            };
-            const stubLen = lineSpacing * 0.6;
-            for (let k = 0; k < members.length; k++) {
-                if (members[k].maxFlags < 2) continue;
-                const prevSx = k > 0 && members[k - 1].maxFlags >= 2 ? stemXOf(members[k - 1]) : null;
-                const nextSx = k < members.length - 1 && members[k + 1].maxFlags >= 2
-                    ? stemXOf(members[k + 1]) : null;
-                const sx = stemXOf(members[k]);
-                if (nextSx != null) {
-                    drawSecSeg(sx, nextSx); // run handled left-to-right
-                } else if (prevSx == null) {
-                    // isolated sixteenth → stub toward nearest neighbour
-                    const leftN = k > 0 ? stemXOf(members[k - 1]) : null;
-                    const rightN = k < members.length - 1 ? stemXOf(members[k + 1]) : null;
-                    let toward = 1;
-                    if (leftN != null && rightN != null) {
-                        toward = (sx - leftN) <= (rightN - sx) ? -1 : 1;
-                    } else if (leftN != null) toward = -1;
-                    const xb = sx + toward * stubLen;
-                    drawSecSeg(Math.min(sx, xb), Math.max(sx, xb));
-                }
-                // if prevSx != null and nextSx == null, the run was closed by the
-                // previous iteration's drawSecSeg(prev, this) — nothing to add.
-            }
-        }
-
-        // Non-beamed chords: single shared stem + (if applicable) flags.
-        for (const ci of chordItems) {
-            if (!ci.anyStem) continue;
-            if (beamIndexSet.has(ci)) continue; // already beamed
-            drawStem(ci);
-            if (ci.maxFlags > 0) drawFlags(ci);
-        }
+    // Barlines run through both staves; only a system opens with a thick line.
+    if (showClefs) {
+        ctx.fillStyle = T.bracket;
+        ctx.fillRect(0, upperY, 2.5, bottomY - upperY);
     }
-
-    // Right bar line
-    const barMargin = dp(4);
-    ctx.strokeStyle = T.bar;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(w - 1, stavesOriginY + barMargin);
-    ctx.lineTo(w - 1, stavesOriginY + totalStavesH - barMargin);
-    ctx.stroke();
-
-    // Playhead — when provided, drawn inside the note area so it aligns
-    // exactly with note X positions (skipping clef + key signature on
-    // measures that have them).
-    if (opts.playheadFrac != null) {
-        const playheadFrac = Math.max(0, Math.min(1, opts.playheadFrac));
-        const leftPad = barPad + dotR * 2;
-        const noteAreaStart = headerW + leftPad;
-        const noteAreaEnd = w - barPad - dotR;
-        const playX = noteAreaStart + playheadFrac * (noteAreaEnd - noteAreaStart);
-        const top = stavesOriginY + barMargin;
-        const bottom = stavesOriginY + totalStavesH - barMargin;
-        // Soft halo
-        ctx.fillStyle = T.accent;
-        ctx.globalAlpha = 0.12;
-        ctx.fillRect(playX - dp(8), top, dp(16), bottom - top);
-        // Sharp line
-        ctx.globalAlpha = 0.9;
-        ctx.fillRect(playX - 1, top, 2, bottom - top);
-        ctx.globalAlpha = 1;
+    ctx.fillStyle = T.bar;
+    if (finalBar) {
+        ctx.fillRect(width - 4, upperY, 4, bottomY - upperY);
+        ctx.fillRect(width - 8, upperY, 1, bottomY - upperY);
+    } else {
+        ctx.fillRect(width - 1, upperY, 1, bottomY - upperY);
     }
 }

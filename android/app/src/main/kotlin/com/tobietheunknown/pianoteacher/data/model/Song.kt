@@ -3,6 +3,7 @@ package com.tobietheunknown.pianoteacher.data.model
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
+import com.tobietheunknown.pianoteacher.utils.Meter
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
@@ -65,6 +66,7 @@ data class Song(
 ) {
     val totalMeasures: Int get() = phrases.sumOf { it.length }
     val beatsPerMeasure: Double get() = timeSignature.numerator * 4.0 / timeSignature.denominator
+    val meter: Meter get() = Meter(timeSignature.numerator, timeSignature.denominator)
     val totalBeats: Double get() = totalMeasures.toDouble() * beatsPerMeasure
     val durationSeconds: Double get() = totalBeats / (tempo / 60.0)
 }

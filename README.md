@@ -60,7 +60,7 @@ PianoTeacher/
 ```
 
 - **Design tokens** : `web/src/styles/tokens.css` est la source de vérité ; `android/.../ui/theme/Theme.kt` la reflète.
-- **Moteur de rendu partition** : `web/src/utils/sheetMusic.js` fait référence ; le renderer Compose s'y aligne constante par constante.
+- **Moteur de rendu partition** : les durées jouées sont d'abord ramenées à des durées écrites (`NoteTiming.kt`), puis `Engraving.kt` calcule hampes, ligatures, silences et retours à la ligne sans dépendre de l'écran ; `SheetMusicCanvas.kt` ne fait que dessiner. Le web suit le même découpage (`noteTiming.js`, `engraving.js`, `sheetMusic.js`). Glyphes : police Bravura (licence OFL).
 - **Synchro** : tout le timing LivePlay est ancré sur l'horloge audio (`Tone.now()`), avec un offset audio/visuel calibrable par un assistant de taps dans les Réglages.
 - **Données** : chaque application conserve actuellement sa propre bibliothèque locale ; il n'y a pas encore de synchronisation entre Web, desktop et Android.
 

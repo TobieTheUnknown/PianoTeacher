@@ -42,23 +42,20 @@ export const CoordinationTimeline = React.memo(function CoordinationTimeline({
 
     if (!measures || measures.length === 0) return null;
 
-    const getBeatActivity = (notes) => {
-        const beats = [
-            { active: false, names: [] },
-            { active: false, names: [] },
-            { active: false, names: [] },
-            { active: false, names: [] },
-        ];
-        notes.forEach(n => {
-            const beat = Math.floor(n.startTime % 4);
-            if (beat >= 0 && beat < 4) {
-                beats[beat].active = true;
-                const name = displayNoteName ? displayNoteName(n.pitch, keySignature) : '';
-                if (name && !beats[beat].names.includes(name)) {
-                    beats[beat].names.push(name);
-                }
-            }
-        });
+    // One cell per beat of the actual time signature. The cell names the note
+    // that leads the hand: the top of a right-hand chord, the bass of a left one.
+    const getBeatActivity = (measure, groups, hand) => {
+        const count = measure.beatsPerMeasure || 4;
+        const beatLength = (measure.unitsPerMeasure || 4) / count;
+        const beats = Array.from({ length: count }, () => ({ active: false, name: '' }));
+        for (const group of groups) {
+            const beat = beats[Math.floor((group.startTime - measure.measureStartUnits) / beatLength + 1e-6)];
+            if (!beat || beat.active) continue;
+            const byPitch = [...group.notes].sort((x, y) => x.pitch - y.pitch);
+            const lead = hand === 'right' ? byPitch.at(-1) : byPitch[0];
+            beat.active = true;
+            beat.name = displayNoteName ? displayNoteName(lead.pitch, keySignature) : '';
+        }
         return beats;
     };
 
@@ -113,8 +110,8 @@ export const CoordinationTimeline = React.memo(function CoordinationTimeline({
                 }}
             >
                 {measures.map((m, i) => {
-                    const rightActivity = getBeatActivity(m.melody);
-                    const leftActivity = getBeatActivity(m.chords);
+                    const rightActivity = getBeatActivity(m, m.melodyGroups, 'right');
+                    const leftActivity = getBeatActivity(m, m.chordGroups, 'left');
                     const isCurrent = i === activeIndex;
                     const isBeingPlayed = playingMeasureIndex >= 0 && i === playingMeasureIndex;
 
@@ -164,7 +161,7 @@ export const CoordinationTimeline = React.memo(function CoordinationTimeline({
                                         overflow: 'hidden',
                                         whiteSpace: 'nowrap',
                                     }}>
-                                        {beat.active && beat.names.length > 0 ? beat.names[0] : ''}
+                                        {beat.name}
                                     </div>
                                 ))}
                             </div>
@@ -183,7 +180,7 @@ export const CoordinationTimeline = React.memo(function CoordinationTimeline({
                                         overflow: 'hidden',
                                         whiteSpace: 'nowrap',
                                     }}>
-                                        {beat.active && beat.names.length > 0 ? beat.names[0] : ''}
+                                        {beat.name}
                                     </div>
                                 ))}
                             </div>

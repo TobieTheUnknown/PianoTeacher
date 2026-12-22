@@ -1,7 +1,9 @@
-import { segmentRepeatedMotifs } from './repeatedMotifs.js';
+import { buildNoteRows, segmentRepeatedMotifs } from './repeatedMotifs.js';
+import { summarizeHand } from './handSummary.js';
 import { getMidiNumber, getNoteNameFromMidi } from '../models/song.js';
 import { detectArpeggioMotifs, qualifyArpeggioMeasure, qualifyOstinatoMeasure, qualifyPedalMeasure, getMeasureHarmony } from './chordDetection.js';
 import { getMeasuresFromPhrase, groupNotesByTime } from './measureUtils.js';
+import { pulseLength } from './timing.js';
 
 export function analyzeSong(song) {
     if (!song || !song.phrases || song.phrases.length === 0) {
@@ -12,6 +14,7 @@ export function analyzeSong(song) {
     const allNotes = new Set();
     const phraseBreaks = [];
     const beatsPerMeasure = song.timeSignature?.numerator || 4;
+    const pulse = pulseLength(song.timeSignature);
 
     const getRawNoteName = (pitch) => {
         const name = typeof pitch === 'number' ? getNoteNameFromMidi(pitch) : pitch;
@@ -37,6 +40,9 @@ export function analyzeSong(song) {
 
             const chordGroups = groupNotesByTime(measure.chords);
             const melodyGroups = groupNotesByTime(measure.melody);
+            const meter = { pulse, origin: measure.measureStartUnits };
+            const leftSegments = segmentRepeatedMotifs(chordGroups, meter);
+            const rightSegments = segmentRepeatedMotifs(melodyGroups, meter);
             const isArpeggio = chordGroups.length >= 2 && chordGroups.every(g => g.notes.length === 1);
             const motifInfo = isArpeggio ? detectArpeggioMotifs(chordGroups, song.key) : null;
             const detectedChord = motifInfo ? motifInfo.chord : null;
@@ -71,13 +77,16 @@ export function analyzeSong(song) {
                 number: measures.length + 1,
                 phraseIndex,
                 chordGroups,
-            leftSegments: segmentRepeatedMotifs(chordGroups),
-            rightSegments: segmentRepeatedMotifs(melodyGroups),
+                leftRepeats: leftSegments.some(segment => segment.repetitions > 1),
+                rightRepeats: rightSegments.some(segment => segment.repetitions > 1),
+                leftRows: buildNoteRows(leftSegments, meter),
+                rightRows: buildNoteRows(rightSegments, meter),
+                leftSummary: summarizeHand(chordGroups, { ...meter, length: unitsPerMeasure, key: song.key }),
+                rightSummary: summarizeHand(melodyGroups, { ...meter, length: unitsPerMeasure, key: song.key, isMelody: true }),
                 melodyGroups,
                 melodyCount: measure.melody.length,
                 hasChord: chordGroups.length > 0,
                 melody: measure.melody,
-                sortedMelody: [...measure.melody].sort((a, b) => a.startTime - b.startTime),
                 chords: measure.chords,
                 beatsPerMeasure: measure.beatsPerMeasure || beatsPerMeasure,
                 unitsPerMeasure,

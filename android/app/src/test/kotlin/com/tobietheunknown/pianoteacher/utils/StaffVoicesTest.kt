@@ -31,7 +31,7 @@ class StaffVoicesTest {
 
     @Test fun tiedFragmentsRetainTiesAndEveryVoiceCoversTheMeasure() {
         val source = listOf(NoteEvent("held", 60, 3.0, 3.0), NoteEvent("moving", 72, 4.0, 0.5))
-        val voices = buildStaffVoices(sliceNotesForStaff(source, 4.0, 8.0), 4.0)
+        val voices = buildStaffVoices(sliceNotesForStaff(source.map { WrittenNote(it) }, 4.0, 8.0), 4.0)
         val held = voices.flatMap { it.chords }.flatMap { it.notes }.first { it.note.pitch == 60 }
         assertTrue(held.tieFromPrevious)
         assertEquals(2.0, held.note.duration, 0.0)

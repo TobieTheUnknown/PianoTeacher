@@ -21,7 +21,8 @@ fun spellMidiForStaff(midi: Int, key: KeySignature?, useFlats: Boolean): Spelled
     }
     val names = if (useFlats) listOf("C","Db","D","Eb","E","F","Gb","G","Ab","A","Bb","B")
         else listOf("C","C#","D","D#","E","F","F#","G","G#","A","A#","B")
-    val name = KEY_SCALE_NOTES[key?.keyName]?.firstOrNull { (offset(it) + 12) % 12 == midi % 12 } ?: names[midi % 12]
+    val name = KEY_SCALE_NOTES[key?.keyName]?.firstOrNull { (offset(it) + 12) % 12 == midi % 12 }
+        ?: key?.let { chromaticSpelling(midi % 12, it) } ?: names[midi % 12]
     val octave = (midi - offset(name)) / 12
     return SpelledPitch(name, octave * 7 + "CDEFGAB".indexOf(name[0]), when {
         '#' in name -> 1; 'b' in name -> -1; else -> 0
@@ -45,6 +46,9 @@ data class StaffDisplayNote(
     val note: NoteEvent,
     val tieFromPrevious: Boolean,
     val tieToNext: Boolean,
+    val rolled: Boolean = false,
+    val ternary: Boolean = false,
+    val ornament: Ornament? = null,
 )
 
 data class StaffChord(val startTime: Double, val duration: Double, val notes: List<StaffDisplayNote>)
@@ -71,7 +75,12 @@ fun splitStaffRests(rests: List<StaffRest>, numerator: Int = 4, denominator: Int
             val available = minOf(end, nextPulse) - cursor
             val value = values.firstOrNull { it <= available + MEASURE_EPSILON }
             val duration = value ?: available
-            result.add(NotatedStaffRest(cursor, duration, false, value != null))
+            val last = result.lastOrNull()
+            // Two quarter rests filling half of a 4/4 bar are written as one.
+            if (safeDenominator == 4 && numerator == 4 && duration == 1.0 && last?.duration == 1.0 &&
+                kotlin.math.abs(last.startTime + 1 - cursor) < MEASURE_EPSILON && kotlin.math.abs(last.startTime % 2) < MEASURE_EPSILON
+            ) result[result.lastIndex] = last.copy(duration = 2.0)
+            else result.add(NotatedStaffRest(cursor, duration, false, value != null))
             cursor += duration
         }
         result
@@ -137,11 +146,13 @@ fun buildStaffVoices(notes: List<StaffDisplayNote>, beatsPerMeasure: Double): Li
     }
 }
 
+/** Fragments of the written notes that sound during one measure, relative to its start. */
 fun sliceNotesForStaff(
-    notes: List<NoteEvent>,
+    notes: List<WrittenNote>,
     measureStart: Double,
     measureEnd: Double,
-): List<StaffDisplayNote> = notes.mapNotNull { note ->
+): List<StaffDisplayNote> = notes.mapNotNull { written ->
+    val note = written.note
     val noteEnd = note.startTime + note.duration
     val visibleStart = maxOf(note.startTime, measureStart)
     val visibleEnd = minOf(noteEnd, measureEnd)
@@ -153,6 +164,9 @@ fun sliceNotesForStaff(
         ),
         tieFromPrevious = note.startTime < measureStart - MEASURE_EPSILON,
         tieToNext = noteEnd > measureEnd + MEASURE_EPSILON,
+        rolled = written.rolled,
+        ternary = written.ternary,
+        ornament = written.ornament,
     )
 }
 

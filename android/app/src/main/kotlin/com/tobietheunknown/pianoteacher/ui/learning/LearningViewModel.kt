@@ -11,52 +11,64 @@ import com.tobietheunknown.pianoteacher.midi.MidiManager
 import com.tobietheunknown.pianoteacher.data.model.Phrase
 import com.tobietheunknown.pianoteacher.data.model.Song
 import com.tobietheunknown.pianoteacher.data.repository.SongRepository
-import com.tobietheunknown.pianoteacher.utils.ArpeggioMotifResult
 import com.tobietheunknown.pianoteacher.utils.ChordInfo
+import com.tobietheunknown.pianoteacher.utils.ClefMode
+import com.tobietheunknown.pianoteacher.utils.EngravedMeasure
 import com.tobietheunknown.pianoteacher.utils.KeySignature
-import com.tobietheunknown.pianoteacher.utils.detectArpeggioMotifs
-import com.tobietheunknown.pianoteacher.utils.detectChordOrArpeggio
+import com.tobietheunknown.pianoteacher.utils.MeasureNotes
+import com.tobietheunknown.pianoteacher.utils.RepeatedMotif
+import com.tobietheunknown.pianoteacher.utils.buildNoteRows
+import com.tobietheunknown.pianoteacher.utils.summarizeHand
+import com.tobietheunknown.pianoteacher.utils.groupNotes
+import com.tobietheunknown.pianoteacher.utils.HandPart
+import com.tobietheunknown.pianoteacher.utils.engraveSong
+import com.tobietheunknown.pianoteacher.utils.segmentRepeatedMotifs
+import com.tobietheunknown.pianoteacher.utils.sortNotes
+import com.tobietheunknown.pianoteacher.utils.toWrittenNotes
 import com.tobietheunknown.pianoteacher.utils.MEASURE_EPSILON
-import com.tobietheunknown.pianoteacher.utils.detectKeySignature
+import com.tobietheunknown.pianoteacher.utils.detectChordOrArpeggio
+import com.tobietheunknown.pianoteacher.utils.detectSongKey
 import com.tobietheunknown.pianoteacher.utils.musicKeySignatureFromStored
-import com.tobietheunknown.pianoteacher.utils.StaffDisplayNote
 import com.tobietheunknown.pianoteacher.utils.sliceNotesForStaff
 import com.tobietheunknown.pianoteacher.audio.TimelineTransport
 import com.tobietheunknown.pianoteacher.audio.TransportSettings
 import com.tobietheunknown.pianoteacher.audio.songTimeline
 import com.tobietheunknown.pianoteacher.audio.audioPlaybackDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 import com.tobietheunknown.pianoteacher.ui.common.PlaybackHand
 import com.tobietheunknown.pianoteacher.ui.theme.ThemePrefs
 
-enum class ClefMode { STANDARD, TREBLE_X2, AUTO }
-
 // ─── Data structures ─────────────────────────────────────────────────────────
+
+/**
+ * Notes of one hand as shown on a card: [rows] of gestures with repeated motifs
+ * written once, and [summary] with chord names in place of their notes.
+ */
+data class HandNotes(val rows: List<RepeatedMotif>, val summary: List<HandPart>)
 
 data class MeasureData(
     val index: Int,           // 0-based within phrase
     val phraseIndex: Int,
     val globalIndex: Int,     // flat index across all measures in the song
+    // Performed notes in reading order (onset, then low to high), relative to the measure.
     val melodyNotes: List<NoteEvent>,
     val chordNotes: List<NoteEvent>,
-    val melodyStaffNotes: List<StaffDisplayNote>,
-    val chordStaffNotes: List<StaffDisplayNote>,
+    val melody: HandNotes,
+    val chords: HandNotes,
+    // Written notes (quantised, tied across barlines) for the score.
+    val staffNotes: MeasureNotes,
+    /** Chord played by the left hand, null when unrecognised. */
     val chordInfo: ChordInfo?,
-    val arpeggioMotif: ArpeggioMotifResult? = null,
-    // Activated arpeggio badge from the consecutive-measures run pass; null when
-    // this measure is not part of a qualifying ≥2-measure arpeggio run.
-    val arpeggioBadge: com.tobietheunknown.pianoteacher.utils.ArpeggioBadge? = null,
     // Per-hand role badges (arpège / ostinato / pédale) + combined-hands harmony
     // watermark, resolved by computeMeasureRoles (run rules + priority).
     val harmony: com.tobietheunknown.pianoteacher.utils.MeasureHarmony? = null,
     val leftRole: com.tobietheunknown.pianoteacher.utils.HandRole? = null,
     val rightRole: com.tobietheunknown.pianoteacher.utils.HandRole? = null,
-    // Active ostinato per hand (for Détail-ON MotifRows grouping); null otherwise.
-    val leftOstinato: com.tobietheunknown.pianoteacher.utils.OstinatoQualification? = null,
-    val rightOstinato: com.tobietheunknown.pianoteacher.utils.OstinatoQualification? = null,
     val measureStart: Double  // beat offset within phrase
 )
 
@@ -91,11 +103,31 @@ class LearningViewModel(
     val sections: StateFlow<List<PhraseSectionData>> = combine(
         song.filterNotNull(), _masteredPhrases, _keySignature
     ) { s, mastered, keySig -> buildSections(s, mastered, keySig) }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), emptyList())
 
     /** Flat list of all measures across all phrases, in order */
     val allMeasures: StateFlow<List<MeasureData>> = sections
         .map { secs -> secs.flatMap { it.measures } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), emptyList())
+
+    private val _clefMode = MutableStateFlow(ClefMode.AUTO)
+    val clefMode: StateFlow<ClefMode> = _clefMode.asStateFlow()
+    fun cycleClefMode() {
+        _clefMode.value = when (_clefMode.value) {
+            ClefMode.AUTO -> ClefMode.STANDARD
+            ClefMode.STANDARD -> ClefMode.TREBLE_X2
+            ClefMode.TREBLE_X2 -> ClefMode.AUTO
+        }
+    }
+
+    /** The whole score, engraved off the main thread. One entry per measure. */
+    val score: StateFlow<List<EngravedMeasure>> = combine(
+        allMeasures, song.filterNotNull(), _keySignature, _clefMode
+    ) { measures, s, keySig, mode ->
+        engraveSong(measures.map { it.staffNotes }, s.meter, keySig, mode)
+    }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), emptyList())
 
     // ─── Playback state ───────────────────────────────────────────────────────
@@ -106,6 +138,10 @@ class LearningViewModel(
     /** Global measure index currently playing, -1 if stopped */
     private val _playingMeasureIndex = MutableStateFlow(-1)
     val playingMeasureIndex: StateFlow<Int> = _playingMeasureIndex.asStateFlow()
+
+    /** Beat being heard, from the start of the song. Follows loops and wait mode. */
+    private val _playbackBeat = MutableStateFlow(0.0)
+    val playbackBeat: StateFlow<Double> = _playbackBeat.asStateFlow()
 
     /** Global measure index currently focused (for navigation) */
     private val _focusedMeasureIndex = MutableStateFlow(0)
@@ -142,16 +178,6 @@ class LearningViewModel(
     val listenMode: StateFlow<Boolean> = _listenMode.asStateFlow()
     fun toggleListenMode() { _listenMode.value = !_listenMode.value }
 
-    private val _clefMode = MutableStateFlow(ClefMode.STANDARD)
-    val clefMode: StateFlow<ClefMode> = _clefMode.asStateFlow()
-    fun cycleClefMode() {
-        _clefMode.value = when (_clefMode.value) {
-            ClefMode.STANDARD -> ClefMode.TREBLE_X2
-            ClefMode.TREBLE_X2 -> ClefMode.AUTO
-            ClefMode.AUTO -> ClefMode.STANDARD
-        }
-    }
-
     // ─── UI state ─────────────────────────────────────────────────────────────
 
     private val _showDetails = MutableStateFlow(false)
@@ -165,22 +191,19 @@ class LearningViewModel(
     init {
         viewModelScope.launch {
             val s = repo.getSong(songId)
-            _song.value = s
             _masteredPhrases.value = repo.getMasteredPhrases(songId)
 
             // Existing Android imports did not persist key provenance and older
             // versions stored a simplistic "most frequent note = major tonic"
             // guess. Keep the robust analysis authoritative whenever notes are
             // available; the stored spelling remains a fallback for empty songs.
+            // The key is set before the song, so that measures are built only once.
             if (s != null) {
-                val allNotes = s.phrases.flatMap { it.tracks.melody + it.tracks.chords }
-                _keySignature.value = if (allNotes.isNotEmpty()) {
-                    detectKeySignature(
-                        pitches = allNotes.map { it.pitch },
-                        durations = allNotes.map { it.duration }
-                    )
-                } else musicKeySignatureFromStored(s.key)
+                _keySignature.value = withContext(Dispatchers.Default) {
+                    detectSongKey(s) ?: musicKeySignatureFromStored(s.key)
+                }
             }
+            _song.value = s
         }
         viewModelScope.launch {
             midiManager.events.collect { event ->
@@ -327,6 +350,7 @@ class LearningViewModel(
         cancelPlayback()
         val generation = playbackGeneration
         _isPlaying.value = true
+        _playbackBeat.value = startMeasure * s.beatsPerMeasure
         _focusedMeasureIndex.value = startMeasure
         playbackJob = viewModelScope.launch(audioPlaybackDispatcher) {
             try {
@@ -361,6 +385,7 @@ class LearningViewModel(
                     publish = { beat, _ ->
                         if (generation == playbackGeneration) {
                             val index = kotlin.math.floor(beat / s.beatsPerMeasure).toInt().coerceIn(0, s.totalMeasures - 1)
+                            _playbackBeat.value = beat
                             _playingMeasureIndex.value = index
                             _focusedMeasureIndex.value = index
                         }
@@ -479,41 +504,31 @@ class LearningViewModel(
     // ─── Data building ────────────────────────────────────────────────────────
 
     private fun buildSections(song: Song, mastered: Set<String>, keySig: KeySignature? = null): List<PhraseSectionData> {
-        val bpm = song.beatsPerMeasure.toDouble()
-        val useFlats = keySig?.useFlats ?: false
+        val bpm = song.beatsPerMeasure
+        val pulse = song.meter.pulse
         var globalIdx = 0
         val sections = song.phrases.mapIndexed { phraseIndex, phrase ->
+            // MEASURE_EPSILON matches web/src/utils/measureUtils.js: a downbeat stored
+            // with FP noise (e.g. 27.9999... for beat 28) snaps forward to the next
+            // measure. A note on the very last barline stays in the last measure.
+            fun byMeasure(notes: List<NoteEvent>) = sortNotes(notes)
+                .filter { it.startTime <= phrase.length * bpm + MEASURE_EPSILON }
+                .groupBy { kotlin.math.floor((it.startTime + MEASURE_EPSILON) / bpm).toInt().coerceAtMost(phrase.length - 1) }
+            val melodyByMeasure = byMeasure(phrase.tracks.melody)
+            val chordsByMeasure = byMeasure(phrase.tracks.chords)
+            val writtenMelody = toWrittenNotes(phrase.tracks.melody, pulse)
+            val writtenChords = toWrittenNotes(phrase.tracks.chords, pulse)
+
             val measures = (0 until phrase.length).map { mi ->
                 val start = mi * bpm
-                val end = (mi + 1) * bpm
-
-                val isLastMeasure = mi == phrase.length - 1
-                // EPSILON matches web/src/utils/measureUtils.js: a downbeat stored
-                // with FP noise (e.g. 27.9999... for beat 28) snaps forward to
-                // the next measure instead of rendering at the end of the current.
-                val inMeasure: (Double) -> Boolean = { t ->
-                    t >= start - MEASURE_EPSILON &&
-                        (if (isLastMeasure) t <= end + MEASURE_EPSILON else t < end - MEASURE_EPSILON)
-                }
-                val melody = phrase.tracks.melody
-                    .filter { inMeasure(it.startTime) }
-                    .map { it.copy(startTime = it.startTime - start) }
-
-                val chords = phrase.tracks.chords
-                    .filter { inMeasure(it.startTime) }
-                    .map { it.copy(startTime = it.startTime - start) }
-
-                val chordInfo = if (chords.isNotEmpty()) {
-                    detectChordOrArpeggio(
-                        pitches = chords.map { it.pitch },
-                        startTimes = chords.map { it.startTime },
-                        useFlats = useFlats
-                    )
-                } else null
-
-                val arpeggioMotif = if (chords.isNotEmpty()) {
-                    detectArpeggioMotifs(chords, useFlats)
-                } else null
+                val end = start + bpm
+                fun relative(notes: List<NoteEvent>?) = notes.orEmpty().map { it.copy(startTime = it.startTime - start) }
+                val melody = relative(melodyByMeasure[mi])
+                val chords = relative(chordsByMeasure[mi])
+                fun handNotes(notes: List<NoteEvent>, isMelody: Boolean) = HandNotes(
+                    rows = buildNoteRows(segmentRepeatedMotifs(notes, pulse), pulse),
+                    summary = summarizeHand(groupNotes(notes), pulse, bpm, keySig, isMelody),
+                )
 
                 MeasureData(
                     index = mi,
@@ -521,10 +536,17 @@ class LearningViewModel(
                     globalIndex = globalIdx++,
                     melodyNotes = melody,
                     chordNotes = chords,
-                    melodyStaffNotes = sliceNotesForStaff(phrase.tracks.melody, start, end),
-                    chordStaffNotes = sliceNotesForStaff(phrase.tracks.chords, start, end),
-                    chordInfo = chordInfo,
-                    arpeggioMotif = arpeggioMotif,
+                    melody = handNotes(melody, isMelody = true),
+                    chords = handNotes(chords, isMelody = false),
+                    staffNotes = MeasureNotes(
+                        upper = sliceNotesForStaff(writtenMelody, start, end),
+                        lower = sliceNotesForStaff(writtenChords, start, end),
+                    ),
+                    chordInfo = detectChordOrArpeggio(
+                        pitches = chords.map { it.pitch },
+                        startTimes = chords.map { it.startTime },
+                        useFlats = keySig?.useFlats ?: false,
+                    ),
                     measureStart = start
                 )
             }
@@ -543,24 +565,14 @@ class LearningViewModel(
             keySignature = keySig,
             phraseIndexes = flat.map { it.phraseIndex },
         )
-        // Left-hand arpeggio badge survives separately so the arpège role badge
-        // can render its glyph/×N regardless of role priority.
-        val badges = com.tobietheunknown.pianoteacher.utils.computeArpeggioBadges(
-            flat.map { it.chordNotes },
-            keySig,
-            flat.map { it.phraseIndex },
-        )
-        val byGlobal = flat.indices.associate { flat[it].globalIndex to (roles[it] to badges[it]) }
+        val byGlobal = flat.indices.associate { flat[it].globalIndex to roles[it] }
         return sections.map { sec ->
             sec.copy(measures = sec.measures.map { m ->
-                val (r, badge) = byGlobal[m.globalIndex] ?: return@map m
+                val r = byGlobal[m.globalIndex] ?: return@map m
                 m.copy(
-                    arpeggioBadge = badge,
                     harmony = r.harmony,
                     leftRole = r.leftRole,
                     rightRole = r.rightRole,
-                    leftOstinato = r.leftOstinato,
-                    rightOstinato = r.rightOstinato,
                 )
             })
         }

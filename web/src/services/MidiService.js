@@ -1,7 +1,7 @@
 import { quarterNotesPerMeasure } from '../utils/timing.js';
 import * as MidiModule from '@tonejs/midi';
 const { Midi } = MidiModule.default ?? MidiModule;
-import { createSong, createPhrase, createNoteEvent } from '../models/song.js';
+import { createSong, createPhrase, createNoteEvent, getMidiNumber } from '../models/song.js';
 
 // Key detection using note frequency analysis
 export const detectKey = (notes) => {
@@ -157,10 +157,19 @@ export const parseMidiFile = async (file) => {
         // @tonejs/midi reports the major-key name for the signed accidental count,
         // including minor signatures. Resolve its relative minor explicitly.
         const relativeMinor = { Cb: 'Ab', Gb: 'Eb', Db: 'Bb', Ab: 'F', Eb: 'C', Bb: 'G', F: 'D', C: 'A', G: 'E', D: 'B', A: 'F#', E: 'C#', B: 'G#', 'F#': 'D#', 'C#': 'A#' };
-        song.key = explicitKey?.key ? {
-            note: explicitKey.scale === 'minor' ? relativeMinor[explicitKey.key] : explicitKey.key,
-            mode: explicitKey.scale,
-        } : detectedKey;
+        const minorTonic = relativeMinor[explicitKey?.key];
+        // Notation apps write "major" for every signature. Trust the relative
+        // minor only when both the notes and the final bass point to it.
+        const lastOnset = Math.max(...allMidiNotes.map(note => note.ticks));
+        const finalBass = Math.min(...allMidiNotes.filter(note => note.ticks === lastOnset).map(note => note.midi));
+        const soundsMinor = detectedKey.mode === 'minor'
+            && getMidiNumber(`${detectedKey.note}4`) % 12 === getMidiNumber(`${minorTonic}4`) % 12
+            && finalBass % 12 === getMidiNumber(`${minorTonic}4`) % 12;
+        song.key = explicitKey?.key ? (
+            explicitKey.scale === 'minor' || soundsMinor
+                ? { note: minorTonic, mode: 'minor' }
+                : { note: explicitKey.key, mode: 'major' }
+        ) : detectedKey;
         console.log("Detected key:", detectedKey);
 
         // Preserve anacrusis and initial rests exactly as encoded in ticks.

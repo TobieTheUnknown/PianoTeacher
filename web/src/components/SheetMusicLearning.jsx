@@ -1,6 +1,6 @@
 import { quarterNotesPerMeasure } from '../utils/timing.js';
 import { notesInPlaybackRange } from '../utils/playbackRange.js';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
     flattenSongMeasures,
     renderMeasure,
@@ -8,11 +8,14 @@ import {
     suggestUpperOctaveShift,
     suggestLowerOctaveShift,
     computeHeaderWidth,
-    computeLineSpacing,
+    computeNoteArea,
+    withChromaticSpelling,
+    xAtFraction,
     TREBLE_CLEF,
     BASS_CLEF,
     toKotlinKeySig,
 } from '../utils/sheetMusic';
+import { chooseClefs, layoutSystem, planMeasure } from '../utils/engraving.js';
 import { PlaybackDock } from './PlaybackDock';
 import { audioEngine } from '../services/AudioEngine';
 import styles from './SheetMusicLearning.module.css';
@@ -50,8 +53,7 @@ const TOOLBAR_PILL = {
 function useSheetTheme() {
     const resolveDeskTheme = () => ({
         ...resolveSheetTheme(typeof document !== 'undefined' ? document.documentElement : null),
-        staffLine: 'rgba(32, 36, 43, 0.28)',
-        staffLineKey: 'rgba(32, 36, 43, 0.44)',
+        staffLine: 'rgba(32, 36, 43, 0.38)',
         ledger: 'rgba(32, 36, 43, 0.62)',
         clef: '#24272d',
         keySig: '#343941',
@@ -75,7 +77,8 @@ function useSheetTheme() {
     return theme;
 }
 
-export function SheetMusicLearning({ song, isMobile = false }) {
+export function SheetMusicLearning({ song: storedSong, isMobile = false }) {
+    const song = useMemo(() => withChromaticSpelling(storedSong), [storedSong]);
     const sheetTheme = useSheetTheme();
     const beatsPerMeasure = quarterNotesPerMeasure(song?.timeSignature);
     const measures = useMemo(
@@ -91,21 +94,37 @@ export function SheetMusicLearning({ song, isMobile = false }) {
     const allMelody = useMemo(() => measures.flatMap((m) => m.melodyNotes), [measures]);
     const allChords = useMemo(() => measures.flatMap((m) => m.chordNotes), [measures]);
 
+    // A hand sitting between the staves is better served by a clef change than
+    // by an octave sign, so only the outward shifts are kept.
     const upperShift = useMemo(
-        () => suggestUpperOctaveShift(allMelody, TREBLE_CLEF, useFlats),
+        () => Math.min(0, suggestUpperOctaveShift(allMelody, TREBLE_CLEF, useFlats)),
         [allMelody, useFlats]
     );
     const lowerShift = useMemo(
-        () => suggestLowerOctaveShift(allChords, BASS_CLEF, useFlats),
+        () => Math.max(0, suggestLowerOctaveShift(allChords, BASS_CLEF, useFlats)),
         [allChords, useFlats]
     );
+
+    // Engraving only depends on the song: compute it once, not per frame.
+    const engraved = useMemo(() => {
+        const upper = chooseClefs(measures.map((m) => m.melodyNotes), TREBLE_CLEF, useFlats);
+        const lower = chooseClefs(measures.map((m) => m.chordNotes), BASS_CLEF, useFlats);
+        return measures.map((measure, i) => ({
+            number: i + 1,
+            clefs: [upper[i], lower[i]],
+            plan: planMeasure(measure, {
+                clefs: { upper: upper[i], lower: lower[i] },
+                upperShift, lowerShift, beatsPerMeasure, useFlats,
+                keySig: song?.key, timeSignature: song?.timeSignature,
+            }),
+        }));
+    }, [measures, beatsPerMeasure, useFlats, upperShift, lowerShift, song?.key, song?.timeSignature]);
 
     // Playback / view state
     const [playing, setPlaying] = useState(false);
     const [speed, setSpeed] = useState(100);
     const [handMode, setHandMode] = useState('both');   // 'left' | 'right' | 'both'
     const [currentMeasure, setCurrentMeasure] = useState(1);
-    const [measureProgress, setMeasureProgress] = useState(0); // 0..1 within current measure
     const [metronome, setMetronome] = useState(false);
     const [metronomeSubdivision, setMetronomeSubdivision] = useState('quarter');
     const [loop, setLoop] = useState(false);
@@ -115,6 +134,11 @@ export function SheetMusicLearning({ song, isMobile = false }) {
     // playhead RAF loop also runs for them (no dock Play needed).
     const [previewPlaying, setPreviewPlaying] = useState(false);
     const previewTimeoutRef = useRef(null);
+    // The playhead element is moved directly, 60 times per second, without
+    // rendering React or repainting any score canvas.
+    const playheadRef = useRef(null);
+    // Measure from which the audio clock currently counts.
+    const originMeasureRef = useRef(1);
 
     // Details toggle — persisted in localStorage, OFF by default (stemless view)
     const LS_KEY = 'piano-teacher-sheet-classic';
@@ -192,50 +216,31 @@ export function SheetMusicLearning({ song, isMobile = false }) {
         });
     }, [song]);
 
-    // Capture the starting measure when playback begins so the tick loop
-    // doesn't depend on `currentMeasure` (which it itself updates).
-    const startMeasureRef = useRef(1);
-    useEffect(() => { startMeasureRef.current = currentMeasure; }, [currentMeasure]);
-
-    // Track Transport position during playback to drive the playhead.
-    // Uses getMusicSeconds() which subtracts the metronome preroll so the
-    // playhead only starts moving when the music actually plays.
-    // Runs during both full playback (`playing`) AND single-measure previews
-    // (`previewPlaying`) so the playhead moves in both cases.
+    // Follow the audio clock during both full playback and single-measure
+    // previews. getMusicSeconds() is negative during the metronome preroll.
     const measuresLen = measures.length;
     useEffect(() => {
         if (!playing && !previewPlaying) return;
-        const beatsPerMeasureLocal = quarterNotesPerMeasure(song?.timeSignature);
         const tempo = Math.max(20, Math.round((song?.tempo || 120) * (speed / 100)));
-        const secondsPerBeat = 60 / tempo;
-        const secondsPerMeasure = secondsPerBeat * beatsPerMeasureLocal;
-        const startBeats = (Math.max(1, startMeasureRef.current) - 1) * beatsPerMeasureLocal;
-        const startOffsetSec = startBeats * secondsPerBeat;
-        // For previews, Transport.seconds starts at 0 (no preroll), so
-        // getMusicSeconds() returns the raw Transport time directly.
         let raf;
         const tick = () => {
-            const musicT = previewPlaying
+            const seconds = previewPlaying
                 ? audioEngine.getTransportSeconds()
-                : audioEngine.getMusicSeconds(); // negative during preroll
-            if (musicT < 0) {
-                setMeasureProgress(0);
-            } else {
-                const absoluteT = startOffsetSec + musicT;
-                const beatIdx = absoluteT / secondsPerBeat;
-                const measureIdx = Math.floor(beatIdx / beatsPerMeasureLocal) + 1;
-                const within = (absoluteT - (measureIdx - 1) * secondsPerMeasure) / secondsPerMeasure;
-                if (!previewPlaying) {
-                    // Full playback: advance currentMeasure with playhead.
-                    setCurrentMeasure(Math.max(1, Math.min(measuresLen, measureIdx)));
-                }
-                setMeasureProgress(Math.max(0, Math.min(1, within)));
+                : audioEngine.getMusicSeconds();
+            const elapsed = Math.max(0, seconds) * tempo / 60 / beatsPerMeasure;
+            const passed = previewPlaying ? 0 : Math.floor(elapsed);
+            if (!previewPlaying) {
+                setCurrentMeasure(Math.max(1, Math.min(measuresLen, originMeasureRef.current + passed)));
+            }
+            const head = playheadRef.current;
+            if (head) {
+                head.style.transform = `translateX(${xAtFraction(JSON.parse(head.dataset.points), elapsed - passed)}px)`;
             }
             raf = requestAnimationFrame(tick);
         };
         raf = requestAnimationFrame(tick);
         return () => cancelAnimationFrame(raf);
-    }, [playing, previewPlaying, song, speed, measuresLen]);
+    }, [playing, previewPlaying, song?.tempo, speed, measuresLen, beatsPerMeasure]);
 
     // Refs let the loop callback see the latest state without re-creating
     // handlePlayPause on every state change.
@@ -264,32 +269,28 @@ export function SheetMusicLearning({ song, isMobile = false }) {
         setPreviewPlaying(false);
 
         setCurrentMeasure(measureNumber);
-        // Seed the startMeasureRef immediately so the RAF tick below uses
-        // the correct start offset.
-        startMeasureRef.current = measureNumber;
-
-        const m = measures[idx];
         const tempo = Math.max(20, Math.round((song?.tempo || 120) * (speed / 100)));
+        // Play the performed notes, not the rounded values shown on the staff.
+        const from = idx * beatsPerMeasure;
+        const slice = (track) => notesInPlaybackRange(track, from, from + beatsPerMeasure);
         let notes = [];
-        if (handMode !== 'left') notes = notes.concat(m.melodyNotes);
-        if (handMode !== 'right') notes = notes.concat(m.chordNotes);
+        if (handMode !== 'left') notes = notes.concat(slice(combinedPhrase.tracks.melody));
+        if (handMode !== 'right') notes = notes.concat(slice(combinedPhrase.tracks.chords));
         if (notes.length === 0) return;
 
-        audioEngine.playNotes(notes, tempo);
+        // Keep a leading rest so sound and playhead stay together.
+        audioEngine.playNotes(notes, tempo, 0);
 
         // Compute measure duration so we can auto-clear the preview state.
-        const beatsPerMeasureLocal = quarterNotesPerMeasure(song?.timeSignature);
-        const secondsPerBeat = 60 / tempo;
-        const measureDurationSec = secondsPerBeat * beatsPerMeasureLocal;
+        const measureDurationSec = 60 / tempo * beatsPerMeasure;
 
         // Activate the tracking loop for the duration of the preview.
         setPreviewPlaying(true);
         previewTimeoutRef.current = setTimeout(() => {
             setPreviewPlaying(false);
-            setMeasureProgress(0);
             previewTimeoutRef.current = null;
         }, measureDurationSec * 1000 + 100); // small buffer
-    }, [measures, playing, song, speed, handMode]);
+    }, [measures, combinedPhrase, beatsPerMeasure, playing, song, speed, handMode]);
 
     // Restart: stop any active playback and seek back to measure 1.
     const handleRestart = useCallback(() => {
@@ -299,7 +300,6 @@ export function SheetMusicLearning({ song, isMobile = false }) {
             setPlaying(false);
         }
         setCurrentMeasure(1);
-        setMeasureProgress(0);
     }, [playing]);
 
     const handlePlayPause = useCallback(async () => {
@@ -338,6 +338,7 @@ export function SheetMusicLearning({ song, isMobile = false }) {
             // Natural completion disposes the old transport, including its
             // metronome. Restore it for every loop iteration.
             if (metronome) audioEngine.startMetronome(tempo, metronomeSubdivision);
+            originMeasureRef.current = startMeasure;
             const phrase = buildPhrase(startMeasure, endMeasure);
             const startBeats = 0; // phrase already starts at 0 after slicing
             audioEngine.playPhrase(
@@ -382,17 +383,54 @@ export function SheetMusicLearning({ song, isMobile = false }) {
         : '—';
     const bpm = song?.tempo || 120;
 
-    // Group measures into systems of 4 — keep this BEFORE the early return
-    // so the hook call order stays stable across renders that hit/miss the
-    // empty-song branch (React would otherwise crash on subsequent mounts).
-    const SYSTEM_SIZE = isMobile ? 2 : 4;
+    // One width observer for the whole page. A callback ref, because the paper
+    // only exists once a song with notes is loaded.
+    const [rowWidth, setRowWidth] = useState(0);
+    const observerRef = useRef(null);
+    const paperRef = useCallback((element) => {
+        observerRef.current?.disconnect();
+        observerRef.current = null;
+        if (!element) return;
+        const update = () => setRowWidth(Math.floor(element.clientWidth));
+        update();
+        observerRef.current = new ResizeObserver(update);
+        observerRef.current.observe(element);
+    }, []);
+
+    const lineSpacing = isMobile ? 7.5 : 10;
+    // Space for the time signature is reserved on every system so that all
+    // barlines stay aligned down the page.
+    const headerWidth = useMemo(
+        () => computeHeaderWidth({ lineSpacing, keySig: song?.key, showTimeSig: true }),
+        [lineSpacing, song?.key]
+    );
+    // Fewer measures per line when the busiest one would be too cramped.
+    const systemSize = useMemo(() => {
+        const busiest = Math.max(1, ...engraved.map(({ plan }) =>
+            Math.max(...plan.map((staff) => new Set(staff.chords.map((c) => c.start)).size))));
+        const needed = busiest * lineSpacing * 1.45 + lineSpacing * 2;
+        const sizes = isMobile ? [2, 1] : [4, 2, 1];
+        return sizes.find((size) => (rowWidth - headerWidth) / size >= needed) ?? 1;
+    }, [engraved, lineSpacing, isMobile, rowWidth, headerWidth]);
+
     const systems = useMemo(() => {
         const out = [];
-        for (let i = 0; i < measures.length; i += SYSTEM_SIZE) {
-            out.push(measures.slice(i, i + SYSTEM_SIZE));
+        for (let i = 0; i < engraved.length; i += systemSize) {
+            const items = engraved.slice(i, i + systemSize);
+            out.push({
+                layout: layoutSystem(items.map((item) => item.plan), { lineSpacing }),
+                items: items.map((item, k) => ({
+                    ...item,
+                    // Announce a clef change at the end of the previous measure.
+                    nextClefs: item.clefs.map((clef, staff) => {
+                        const next = engraved[i + k + 1]?.clefs[staff];
+                        return next && next !== clef ? next : null;
+                    }),
+                })),
+            });
         }
         return out;
-    }, [measures, SYSTEM_SIZE]);
+    }, [engraved, systemSize, lineSpacing]);
 
     if (!song || song.phrases?.length === 0 || measures.length === 0) {
         return (
@@ -475,28 +513,30 @@ export function SheetMusicLearning({ song, isMobile = false }) {
                         <div className={styles.composer}>~ {song.composer}</div>
                     )}
 
-                    {systems.map((systemMeasures, sysIdx) => (
-                        <SheetSystem
-                            key={sysIdx}
-                            systemIndex={sysIdx}
-                            systemSize={SYSTEM_SIZE}
-                            measures={systemMeasures}
-                            beatsPerMeasure={beatsPerMeasure}
-                            useFlats={useFlats}
-                            upperShift={upperShift}
-                            lowerShift={lowerShift}
-                            keySig={song.key}
-                            timeSignature={song.timeSignature || { numerator: 4, denominator: 4 }}
-                            handMode={handMode}
-                            currentMeasure={currentMeasure}
-                            measureProgress={measureProgress}
-                            isPlaying={playing || previewPlaying}
-                            isMobile={isMobile}
-                            sheetTheme={sheetTheme}
-                            showDetails={showDetails}
-                            onMeasureClick={handleMeasureClick}
-                        />
-                    ))}
+                    <div ref={paperRef}>
+                        {rowWidth > 0 && systems.map((system, index) => (
+                            <SheetSystem
+                                key={system.items[0].number}
+                                system={system}
+                                first={index === 0}
+                                last={index === systems.length - 1}
+                                musicalWidth={Math.max(0, (rowWidth - headerWidth) / systemSize)}
+                                headerWidth={headerWidth}
+                                beatsPerMeasure={beatsPerMeasure}
+                                upperShift={upperShift}
+                                lowerShift={lowerShift}
+                                keySig={song.key}
+                                timeSignature={song.timeSignature}
+                                handMode={handMode}
+                                currentMeasure={system.items.some((item) => item.number === currentMeasure) ? currentMeasure : 0}
+                                isPlaying={playing || previewPlaying}
+                                playheadRef={playheadRef}
+                                sheetTheme={sheetTheme}
+                                showDetails={showDetails}
+                                onMeasureClick={handleMeasureClick}
+                            />
+                        ))}
+                    </div>
                 </div>
 
                 {/* Hand toggle pills */}
@@ -548,180 +588,107 @@ export function SheetMusicLearning({ song, isMobile = false }) {
 
 // ─── Sub-components ──────────────────────────────────────────────────────────
 
-function SheetSystem({
-    systemIndex, systemSize, measures, beatsPerMeasure,
-    useFlats, upperShift, lowerShift, keySig, timeSignature, handMode, currentMeasure,
-    measureProgress = 0, isPlaying = false, isMobile, sheetTheme, showDetails, onMeasureClick,
-}) {
-    const ROW_GAP = 2; // px between the (up to) 4 measure canvases
-    const height = isMobile ? 132 : 224;
-
-    // Measure the row's available width so we can hand each measure an EXPLICIT
-    // pixel width: a fixed header column on the left, then four pixel-equal
-    // musical columns. This makes the barlines line up in a clean grid across
-    // every system. (We can't use plain flex because the first measure must be
-    // exactly headerWidth wider than the others, not a fudged flex ratio.)
-    const rowRef = useRef(null);
-    const [rowWidth, setRowWidth] = useState(0);
-
+/** True while the element is on screen or about to be scrolled into view. */
+function useNearViewport(ref) {
+    const [near, setNear] = useState(() => typeof IntersectionObserver === 'undefined');
     useEffect(() => {
-        const el = rowRef.current;
-        if (!el) return;
-        const update = () => setRowWidth(el.getBoundingClientRect().width);
-        update();
-        const ro = new ResizeObserver(update);
-        ro.observe(el);
-        return () => ro.disconnect();
-    }, []);
-
-    // The header zone (clef + armure + time signature). Computed ONCE per page
-    // geometry and INCLUDING the time-signature width on EVERY system, so the
-    // four musical columns stay pixel-identical from system to system. Only the
-    // very first system actually draws the time signature; the others just leave
-    // that reserved space empty (a slightly wider post-armure gap — standard).
-    const { headerWidth, musicalWidth } = useMemo(() => {
-        const lineSpacing = computeLineSpacing({ height, isLandscape: false, dp: (n) => n });
-        const header = computeHeaderWidth({
-            lineSpacing,
-            keySig,
-            showTimeSig: true, // always reserve TS space → identical grid everywhere
-            clefMode: 'STANDARD',
-            dp: (n) => n,
-        });
-        // Content width after subtracting the inter-canvas gaps.
-        const content = Math.max(0, rowWidth - ROW_GAP * (systemSize - 1));
-        const music = content > 0 ? Math.max(0, (content - header) / systemSize) : 0;
-        return { headerWidth: header, musicalWidth: music };
-    }, [height, keySig, rowWidth, systemSize]);
-
-    return (
-        <div ref={rowRef} style={{
-            display: 'flex',
-            flexDirection: 'row',
-            gap: ROW_GAP,
-            marginBottom: 10,
-            alignItems: 'stretch',
-        }}>
-            {measures.map((m, i) => {
-                const globalIdx = systemIndex * systemSize + i + 1;
-                const isCurrent = globalIdx === currentMeasure;
-                // First measure of each system carries the header column; all
-                // measures share the same musical width.
-                const isFirst = i === 0;
-                const canvasWidth = isFirst ? headerWidth + musicalWidth : musicalWidth;
-                return (
-                    <SystemMeasure
-                        key={`${m.phraseIndex}-${m.measureIndex}`}
-                        measureData={m}
-                        measureNumber={globalIdx}
-                        showClefs={isFirst}
-                        showTimeSig={systemIndex === 0 && isFirst}
-                        headerWidth={isFirst ? headerWidth : 0}
-                        beatsPerMeasure={beatsPerMeasure}
-                        useFlats={useFlats}
-                        upperShift={upperShift}
-                        lowerShift={lowerShift}
-                        keySig={keySig}
-                        timeSignature={timeSignature}
-                        handMode={handMode}
-                        isCurrent={isCurrent}
-                        playheadFrac={isCurrent && isPlaying ? measureProgress : null}
-                        canvasWidth={canvasWidth}
-                        height={height}
-                        sheetTheme={sheetTheme}
-                        showDetails={showDetails}
-                        onClick={onMeasureClick ? () => onMeasureClick(globalIdx) : undefined}
-                    />
-                );
-            })}
-        </div>
-    );
+        if (typeof IntersectionObserver === 'undefined') return;
+        const observer = new IntersectionObserver(
+            (entries) => setNear(entries.at(-1).isIntersecting),
+            { rootMargin: '800px 0px' },
+        );
+        observer.observe(ref.current);
+        return () => observer.disconnect();
+    }, [ref]);
+    return near;
 }
 
-function SystemMeasure({
-    measureData, measureNumber, showClefs, showTimeSig, headerWidth, beatsPerMeasure, useFlats,
-    upperShift, lowerShift, keySig, timeSignature, handMode, isCurrent, playheadFrac,
-    canvasWidth, height, sheetTheme, showDetails, onClick,
+const SheetSystem = React.memo(function SheetSystem({
+    system, first, last, musicalWidth, headerWidth, currentMeasure, isPlaying, onMeasureClick, ...shared
+}) {
+    const rowRef = useRef(null);
+    const near = useNearViewport(rowRef);
+    const { layout, items } = system;
+    const measures = useMemo(() => items.map((item, i) => {
+        const header = i === 0 ? headerWidth : 0;
+        const width = header + musicalWidth;
+        const area = computeNoteArea({
+            width, lineSpacing: layout.lineSpacing, plan: item.plan, headerWidth: header,
+            clefChange: item.nextClefs.some(Boolean), beatsPerMeasure: shared.beatsPerMeasure,
+        });
+        return { plan: item.plan, area, width };
+    }), [items, layout, headerWidth, musicalWidth, shared.beatsPerMeasure]);
+    return (
+        <div ref={rowRef} style={{ display: 'flex', height: layout.height, marginBottom: 14 }}>
+            {/* Off-screen systems keep their height but own no canvas. */}
+            {near && items.map((item, i) => (
+                <SystemMeasure
+                    key={item.number}
+                    {...shared}
+                    item={item}
+                    layout={layout}
+                    showClefs={i === 0}
+                    showTimeSig={first && i === 0}
+                    finalBar={last && i === items.length - 1}
+                    headerWidth={i === 0 ? headerWidth : 0}
+                    width={measures[i].width}
+                    area={measures[i].area}
+                    previous={measures[i - 1]}
+                    next={measures[i + 1]}
+                    isCurrent={item.number === currentMeasure}
+                    isPlaying={isPlaying && item.number === currentMeasure}
+                    onMeasureClick={onMeasureClick}
+                />
+            ))}
+        </div>
+    );
+});
+
+const EMPTY_STAFF = { chords: [], beams: [], rests: [], tuplets: [] };
+
+const SystemMeasure = React.memo(function SystemMeasure({
+    item, layout, width, area, previous, next, headerWidth, showClefs, showTimeSig, finalBar, beatsPerMeasure,
+    upperShift, lowerShift, keySig, timeSignature, handMode, isCurrent, isPlaying, playheadRef,
+    sheetTheme, showDetails, onMeasureClick,
 }) {
     const canvasRef = useRef(null);
+    const { height, lineSpacing, upperY, lowerY } = layout;
 
-    // Filter notes based on hand mode (visual filter only — left filters
-    // out chordNotes, right filters out melodyNotes).
-    const visibleMelody = useMemo(
-        () => handMode === 'left' ? [] : measureData.melodyNotes,
-        [handMode, measureData.melodyNotes],
-    );
-    const visibleChords = useMemo(
-        () => handMode === 'right' ? [] : measureData.chordNotes,
-        [handMode, measureData.chordNotes],
-    );
-
-    useEffect(() => {
+    useLayoutEffect(() => {
         const canvas = canvasRef.current;
-        if (!canvas || canvasWidth <= 0 || height <= 0) return;
-
+        if (!canvas || width <= 0) return;
         const dpr = window.devicePixelRatio || 1;
-        canvas.width = Math.floor(canvasWidth * dpr);
-        canvas.height = Math.floor(height * dpr);
-        canvas.style.width = `${canvasWidth}px`;
-        canvas.style.height = `${height}px`;
-
+        canvas.width = Math.ceil(width * dpr);
+        canvas.height = Math.ceil(height * dpr);
         const ctx = canvas.getContext('2d');
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.scale(dpr, dpr);
-        ctx.clearRect(0, 0, canvasWidth, height);
-
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        // The hand filter hides notes without moving the staves.
+        const plan = item.plan.map((staff, i) => (
+            handMode === (i === 0 ? 'left' : 'right') ? { ...staff, ...EMPTY_STAFF } : staff
+        ));
         renderMeasure(ctx, {
-            width: canvasWidth,
-            height,
-            measureNumber,
-            melodyNotes: visibleMelody,
-            chordNotes: visibleChords,
-            beatsPerMeasure,
-            measureStart: measureData.measureStart,
-            useFlats,
-            showClefs,
-            showTimeSig,
-            timeSignature,
-            headerWidth: showClefs ? headerWidth : null,
-            isPlaying: false,
-            isFocused: false,
-            clefMode: 'STANDARD',
+            width, plan, layout,
+            measureNumber: item.number,
+            nextClefs: item.nextClefs,
+            beatsPerMeasure, keySig, timeSignature,
+            showClefs, showTimeSig, headerWidth, finalBar,
             upperOctaveShift: upperShift,
             lowerOctaveShift: lowerShift,
-            keySig,
-            isLandscape: false,
-            dp: (n) => n,
             theme: sheetTheme,
             showStems: showDetails,
-            // Playhead drawn inside the note area (skips clefs) so it
-            // aligns exactly with note X positions.
-            playheadFrac: playheadFrac != null ? playheadFrac : null,
+            previous, next,
         });
     }, [
-        canvasWidth, height, measureNumber, visibleMelody, visibleChords, beatsPerMeasure,
-        useFlats, showClefs, showTimeSig, headerWidth, upperShift, lowerShift, keySig,
-        timeSignature, isCurrent, playheadFrac, measureData.measureStart, sheetTheme, showDetails,
+        item, layout, width, previous, next, height, headerWidth, showClefs, showTimeSig, finalBar, beatsPerMeasure,
+        upperShift, lowerShift, keySig, timeSignature, handMode, sheetTheme, showDetails,
     ]);
 
     return (
         <div
-            onClick={onClick}
-            style={{
-                width: canvasWidth,
-                flex: '0 0 auto',
-                minWidth: 0,
-                height,
-                background: 'transparent',
-                // Barlines are drawn on the canvas itself (renderMeasure draws a
-                // right bar line), so no CSS divider is needed — this also keeps
-                // the explicit canvas width from being eaten by a border under
-                // box-sizing: border-box.
-                position: 'relative',
-                cursor: onClick ? 'pointer' : 'default',
-            }}
+            onClick={() => onMeasureClick(item.number)}
+            style={{ width, height, flex: '0 0 auto', position: 'relative', cursor: 'pointer' }}
         >
-            <canvas ref={canvasRef} style={{ display: 'block' }} />
+            <canvas ref={canvasRef} style={{ display: 'block', width, height }} />
             {isCurrent && (
                 <div style={{
                     position: 'absolute',
@@ -731,12 +698,24 @@ function SystemMeasure({
                     pointerEvents: 'none',
                 }} />
             )}
-            {/* Playhead is now drawn directly on the canvas inside
-                renderMeasure() so it lines up with note X positions
-                (after the clef + key signature area). */}
+            {isPlaying && (
+                <div
+                    ref={playheadRef}
+                    // Same geometry as the notes, so the playhead crosses them on time.
+                    data-points={JSON.stringify(area.points)}
+                    style={{
+                        position: 'absolute',
+                        left: -1, top: upperY, width: 2, height: lowerY + 4 * lineSpacing - upperY,
+                        background: 'var(--accent)',
+                        boxShadow: '0 0 0 7px var(--accent-dim)',
+                        transform: `translateX(${area.start}px)`,
+                        pointerEvents: 'none',
+                    }}
+                />
+            )}
         </div>
     );
-}
+});
 
 function ToggleHandPill({ hand, label, active, onClick }) {
     const isRight = hand === 'right';
