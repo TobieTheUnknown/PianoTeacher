@@ -149,8 +149,10 @@ fun LearningScreen(
         focusedMeasureData?.chordNotes?.map { it.pitch }?.toSet() ?: emptySet()
     }
 
+    val messages = remember { SnackbarHostState() }
     Scaffold(
         containerColor = Background,
+        snackbarHost = { SnackbarHost(messages) },
         topBar = {
             if (!isLandscape) {
                 Column {
@@ -393,9 +395,12 @@ fun LearningScreen(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     item(key = "measures-per-line") {
-                        MeasuresPerLinePicker(perLine) {
-                            perLine = it
-                            ThemePrefs.setMeasuresPerLine(context, it)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            ScorePdfButton(song!!, score, keySignature, messages)
+                            MeasuresPerLinePicker(perLine) {
+                                perLine = it
+                                ThemePrefs.setMeasuresPerLine(context, it)
+                            }
                         }
                     }
                     items(systems, key = { it.firstMeasure }) { system ->

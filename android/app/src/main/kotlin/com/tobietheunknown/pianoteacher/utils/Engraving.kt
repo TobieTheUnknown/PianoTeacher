@@ -141,6 +141,13 @@ class EngravedMeasure(
     /** Room before the first notes and after the last ones. */
     val leftPadding get() = 1.7 + spacing.lead
     val rightPadding get() = if (nextUpperClef != null || nextLowerClef != null) 2.6 else 0.4
+
+    /**
+     * True when single flagged notes clutter the measure, with more than one per
+     * beat. Beamed notes take much less room to the eye, however many they are.
+     */
+    fun isCrowded(beatsPerMeasure: Double) =
+        (upper.stems + lower.stems).count { it.value.flags > 0 && !it.beamed } > beatsPerMeasure
 }
 
 /** A line of measures. Widths are in staff spaces and exclude the header. */
@@ -467,6 +474,8 @@ fun engraveSong(measures: List<MeasureNotes>, meter: Meter, key: KeySignature?, 
  * Within a line, measures with more notes get more room. The staves move apart
  * just enough that notes, stems and beams of one never reach the other.
  * With [exact], every line holds [maxMeasures] however tight.
+ * Otherwise notes may stand up to [tightness] times closer than is comfortable,
+ * and lines of four are only made of measures that are all [fourAllowed].
  */
 fun breakIntoSystems(
     measures: List<EngravedMeasure>,
@@ -475,6 +484,8 @@ fun breakIntoSystems(
     header: Double,
     maxMeasures: Int,
     exact: Boolean = false,
+    tightness: Double = 1.0,
+    fourAllowed: (EngravedMeasure) -> Boolean = { true },
 ): List<StaffSystem> {
     val systems = mutableListOf<StaffSystem>()
     var from = 0
@@ -485,11 +496,12 @@ fun breakIntoSystems(
         while (from + count < measures.size && count < maxMeasures) {
             val next = measures[from + count]
             needed += next.leftPadding + next.spacing.width + next.rightPadding
-            if (count > 0 && needed > available && !exact) break
+            if (count > 0 && needed > available * tightness && !exact) break
             count++
         }
         // Lines hold 1, 2 or 4 measures: three break the four-bar phrasing.
         if (count == 3) count = 2
+        if (count == 4 && !measures.subList(from, from + 4).all(fourAllowed)) count = 2
         val line = measures.subList(from, from + count)
         val padding = line.sumOf { it.leftPadding + it.rightPadding }
         var stretch = (available - padding) / line.sumOf { it.spacing.width }

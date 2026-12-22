@@ -495,8 +495,11 @@ function spreadAccidentals({ start, end }, plan, lineSpacing, beatsPerMeasure) {
     for (const { chords } of plan) {
         chords.forEach((chord, i) => {
             const previous = chords.slice(0, i).findLast(other => other.start < chord.start - 1e-6);
-            if (previous && chord.left > 0) {
-                wanted.push({ from: previous.start, to: chord.start, room: (1.35 + chord.left) * lineSpacing });
+            if (!previous) return;
+            // A flag hangs right of its stem, which is on the right when it points up.
+            const flag = previous.flags > 0 && !previous.beamed ? (previous.stemUp ? 1 : 0.4) : 0;
+            if (chord.left > 0 || flag) {
+                wanted.push({ from: previous.start, to: chord.start, room: (1.35 + chord.left + flag) * lineSpacing });
             }
         });
     }
@@ -531,6 +534,16 @@ export function xAtFraction(points, fraction) {
 
 const MUSIC_FONT = '"Noto Music", "Bravura", "Symbola", "Times New Roman", serif';
 
+/**
+ * Write a music symbol with the page's music font. A context that knows the
+ * outlines (see pdfCanvas.js) draws those instead: `anchorY` is the line or
+ * pitch the symbol refers to and `space` its staff space.
+ */
+function fillMusicSymbol(ctx, symbol, x, y, { anchorY = y, space }) {
+    if (ctx.fillMusicGlyph) ctx.fillMusicGlyph(symbol, x, anchorY, space);
+    else ctx.fillText(symbol, x, y);
+}
+
 function drawClef(ctx, clef, x, staffY, lineSpacing, color, scale = 1) {
     const size = lineSpacing * 4 * clef.fontScale * scale;
     const anchorY = staffY + clef.keyLineFromTop * lineSpacing;
@@ -539,7 +552,8 @@ function drawClef(ctx, clef, x, staffY, lineSpacing, color, scale = 1) {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     // Anchor a fraction of the glyph's height on the line the clef names.
-    ctx.fillText(clef.glyph, x, anchorY + size * (0.85 - clef.anchorFrac) - clef.extraYOffset * scale);
+    fillMusicSymbol(ctx, clef.glyph, x, anchorY + size * (0.85 - clef.anchorFrac) - clef.extraYOffset * scale,
+        { anchorY, space: lineSpacing * scale });
 }
 
 function drawRest(ctx, rest, x, staffY, lineSpacing, color) {
@@ -725,7 +739,7 @@ function drawStaffMusic(ctx, plan, { staffY, lineSpacing, area, width, beatsPerM
                 ctx.font = `${lineSpacing * 2}px ${MUSIC_FONT}`;
                 ctx.textAlign = 'right';
                 ctx.textBaseline = 'middle';
-                ctx.fillText(head.accidental, leftmost - headRx - lineSpacing * (0.3 + head.accidentalColumn * 0.95), y);
+                fillMusicSymbol(ctx, head.accidental, leftmost - headRx - lineSpacing * (0.3 + head.accidentalColumn * 0.95), y, { space: lineSpacing });
             }
             if (showStems && head.dotted) {
                 // Dots live in spaces, one per space.
@@ -897,8 +911,8 @@ export function renderMeasure(ctx, opts) {
                 ctx.textAlign = 'left';
                 ctx.textBaseline = 'middle';
                 for (let i = 0; i < count; i++) {
-                    ctx.fillText(key.useFlats ? '♭' : '♯', clefWidth + i * KEY_SIGNATURE_STEP * lineSpacing,
-                        staffY + (clef.lines.at(-1) - positions[i]) * lineSpacing / 2);
+                    fillMusicSymbol(ctx, key.useFlats ? '♭' : '♯', clefWidth + i * KEY_SIGNATURE_STEP * lineSpacing,
+                        staffY + (clef.lines.at(-1) - positions[i]) * lineSpacing / 2, { space: lineSpacing });
                 }
             }
             if (showTimeSig) {

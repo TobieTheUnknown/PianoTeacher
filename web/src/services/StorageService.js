@@ -19,6 +19,12 @@ const isTauri = () => {
 
 const STORAGE_KEY = 'piano_teacher_songs';
 
+/** A title without the characters file systems refuse. */
+export function safeFileName(title) {
+    // eslint-disable-next-line no-control-regex
+    return (title || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').replace(/^[ .]+|[ .]+$/g, '');
+}
+
 // Helper to migrate legacy song data (string pitches) to new format (number pitches)
 const migrateSong = (song) => {
     if (!song) return song;
@@ -313,6 +319,26 @@ export const StorageService = {
         a.remove();
         URL.revokeObjectURL(url);
         return { success: true };
+    },
+
+    // Save bytes where the user chooses (desktop app) or in the downloads folder.
+    saveFile: async (bytes, { filename, type, label, extensions }) => {
+        if (isTauri()) {
+            const { save } = await import('@tauri-apps/plugin-dialog');
+            const { writeFile } = await import('@tauri-apps/plugin-fs');
+            const path = await save({ defaultPath: filename, filters: [{ name: label, extensions }] });
+            if (path) await writeFile(path, bytes);
+            return;
+        }
+        const url = URL.createObjectURL(new Blob([bytes], { type }));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        // Safari reads the file after the click returns.
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
     },
 
     // Import library from JSON object or array
