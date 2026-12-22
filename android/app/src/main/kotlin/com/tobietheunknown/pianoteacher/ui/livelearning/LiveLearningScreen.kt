@@ -97,6 +97,7 @@ fun LiveLearningScreen(
     val playingMeasure by vm.playingMeasureIndex.collectAsState()
     val focusedMeasure by vm.focusedMeasureIndex.collectAsState()
     val isPlaying by vm.isPlaying.collectAsState()
+    val isPreviewing by vm.isPreviewing.collectAsState()
     val tempoPercent by vm.tempoPercent.collectAsState()
     val handVm by vm.playbackHand.collectAsState()
     val isMetronomeEnabled by vm.metronomeEnabled.collectAsState()
@@ -299,9 +300,9 @@ fun LiveLearningScreen(
                     )
                 }
                 PlaybackDock(
-                    playing = isPlaying,
+                    playing = isPlaying && !isPreviewing,
                     preparing = isPlaying && !audioReady,
-                    onPlayPause = { if (isPlaying) vm.stop() else vm.play() },
+                    onPlayPause = vm::play,
                     speed = (tempoPercent * 100).toInt(),
                     onSpeed = { pct -> vm.adjustTempo(pct / 100f - tempoPercent) },
                     handMode = when {
@@ -388,7 +389,7 @@ private fun MeasureCardCompact(
             )
             .padding(10.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             // Measure number (the harmony degree lives ONLY in the watermark).
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -406,6 +407,9 @@ private fun MeasureCardCompact(
 
             HandNotesBlock(measure.melody, measure.rightRole, HandSide.RIGHT, showDetails, keySignature)
             HandNotesBlock(measure.chords, measure.leftRole, HandSide.LEFT, showDetails, keySignature)
+
+            // Cards of a row share their height: strips line up at the bottom.
+            Spacer(Modifier.weight(1f))
 
             // Beat strip with cyan/pink dots aligned to note startTime
             BeatStrip(

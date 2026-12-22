@@ -5,6 +5,7 @@ import {
     flattenSongMeasures,
     renderMeasure,
     resolveSheetTheme,
+    splitIntoLines,
     suggestUpperOctaveShift,
     suggestLowerOctaveShift,
     computeHeaderWidth,
@@ -31,6 +32,9 @@ import styles from './SheetMusicLearning.module.css';
  * row. The first measure of each row shows clefs + key signature.
  */
 // Compact toolbar pill — shared by key / time-signature / tempo chips.
+const PER_LINE_KEY = 'piano-teacher-measures-per-line';
+const MIN_LINE_SPACING = 4;
+
 const TOOLBAR_PILL = {
     padding: '5px 10px',
     background: 'var(--surface-1)',
@@ -311,6 +315,9 @@ export function SheetMusicLearning({ song: storedSong, isMobile = false }) {
             return;
         }
         if (!combinedPhrase) return;
+        clearTimeout(previewTimeoutRef.current);
+        previewTimeoutRef.current = null;
+        setPreviewPlaying(false);
 
         const beatsPerMeasure = quarterNotesPerMeasure(song?.timeSignature);
         const tempo = Math.max(20, Math.round((song?.tempo || 120) * (speed / 100)));
@@ -397,7 +404,28 @@ export function SheetMusicLearning({ song: storedSong, isMobile = false }) {
         observerRef.current.observe(element);
     }, []);
 
-    const lineSpacing = isMobile ? 7.5 : 10;
+    // 1, 2 or 4 measures on every line, or 0 to let the page decide.
+    const [perLine, setPerLine] = useState(() => {
+        try { return Number(localStorage.getItem(PER_LINE_KEY)) || 0; } catch { return 0; }
+    });
+    const choosePerLine = (count) => {
+        setPerLine(count);
+        try { localStorage.setItem(PER_LINE_KEY, String(count)); } catch { /* ignore */ }
+    };
+    // Staff spaces that the busiest measure needs to stay readable.
+    const measureSpaces = useMemo(() => {
+        const busiest = Math.max(1, ...engraved.map(({ plan }) =>
+            Math.max(...plan.map((staff) => new Set(staff.chords.map((c) => c.start)).size))));
+        return busiest * 1.45 + 2;
+    }, [engraved]);
+    const normalSpacing = isMobile ? 7.5 : 10;
+    // A chosen number of measures shrinks the staves until they fit.
+    const lineSpacing = useMemo(() => {
+        if (!perLine || !rowWidth) return normalSpacing;
+        const headerSpaces = computeHeaderWidth({ lineSpacing: normalSpacing, keySig: song?.key, showTimeSig: true }) / normalSpacing;
+        const fitting = rowWidth / (headerSpaces + perLine * measureSpaces);
+        return Math.max(MIN_LINE_SPACING, Math.min(normalSpacing, fitting));
+    }, [perLine, rowWidth, normalSpacing, measureSpaces, song?.key]);
     // Space for the time signature is reserved on every system so that all
     // barlines stay aligned down the page.
     const headerWidth = useMemo(
@@ -406,17 +434,16 @@ export function SheetMusicLearning({ song: storedSong, isMobile = false }) {
     );
     // Fewer measures per line when the busiest one would be too cramped.
     const systemSize = useMemo(() => {
-        const busiest = Math.max(1, ...engraved.map(({ plan }) =>
-            Math.max(...plan.map((staff) => new Set(staff.chords.map((c) => c.start)).size))));
-        const needed = busiest * lineSpacing * 1.45 + lineSpacing * 2;
+        if (perLine) return perLine;
+        const needed = measureSpaces * lineSpacing;
         const sizes = isMobile ? [2, 1] : [4, 2, 1];
         return sizes.find((size) => (rowWidth - headerWidth) / size >= needed) ?? 1;
-    }, [engraved, lineSpacing, isMobile, rowWidth, headerWidth]);
+    }, [perLine, measureSpaces, lineSpacing, isMobile, rowWidth, headerWidth]);
 
     const systems = useMemo(() => {
         const out = [];
-        for (let i = 0; i < engraved.length; i += systemSize) {
-            const items = engraved.slice(i, i + systemSize);
+        for (const [i, end] of splitIntoLines(engraved.length, systemSize)) {
+            const items = engraved.slice(i, end);
             out.push({
                 layout: layoutSystem(items.map((item) => item.plan), { lineSpacing }),
                 items: items.map((item, k) => ({
@@ -495,6 +522,22 @@ export function SheetMusicLearning({ song: storedSong, isMobile = false }) {
                         <span style={{ color: 'var(--text-tertiary)' }}>♩</span>
                         <span style={{ color: 'var(--text-primary)', fontWeight: 700 }}>= {bpm}</span>
                     </span>
+
+                    <div className={styles.perLine} role="radiogroup" aria-label="Mesures par ligne">
+                        <span>Mesures par ligne</span>
+                        {[0, 1, 2, 4].map((count) => (
+                            <button
+                                key={count}
+                                type="button"
+                                role="radio"
+                                aria-checked={perLine === count}
+                                className={perLine === count ? styles.perLineActive : undefined}
+                                onClick={() => choosePerLine(count)}
+                            >
+                                {count || 'Auto'}
+                            </button>
+                        ))}
+                    </div>
 
                     {/* Détails toggle — shows/hides stems, flags, augmentation dots */}
                     <button

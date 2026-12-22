@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { groupNotes, toWrittenNotes } from '../src/utils/noteTiming.js';
 import { splitDuration } from '../src/utils/engraving.js';
-import { computeNoteArea, spellMidiForStaff, withChromaticSpelling, xAtFraction } from '../src/utils/sheetMusic.js';
+import { computeNoteArea, spellMidiForStaff, splitIntoLines, withChromaticSpelling, xAtFraction } from '../src/utils/sheetMusic.js';
 import { segmentRepeatedMotifs } from '../src/utils/repeatedMotifs.js';
 
 const note = (pitch, startTime, duration) => ({ id: `${pitch}-${startTime}`, pitch, startTime, duration });
@@ -73,4 +73,10 @@ test('a lowered fifth is a flat, a raised fourth a sharp', () => {
     assert.equal(spellMidiForStaff(75, inA([75, 74, 72])).name, 'Eb');
     assert.equal(spellMidiForStaff(75, inA([75, 76, 72])).name, 'D#');
     assert.equal(spellMidiForStaff(80, inA([75, 74, 72])).name, 'G#');
+});
+
+test('a line of the score holds one, two or four measures, never three', () => {
+    assert.deepEqual(splitIntoLines(11, 4), [[0, 4], [4, 8], [8, 10], [10, 11]]);
+    assert.deepEqual(splitIntoLines(5, 2), [[0, 2], [2, 4], [4, 5]]);
+    assert.deepEqual(splitIntoLines(0, 4), []);
 });

@@ -466,6 +466,7 @@ fun engraveSong(measures: List<MeasureNotes>, meter: Meter, key: KeySignature?, 
  * Fill lines of [width] staff spaces with as many measures as read comfortably.
  * Within a line, measures with more notes get more room. The staves move apart
  * just enough that notes, stems and beams of one never reach the other.
+ * With [exact], every line holds [maxMeasures] however tight.
  */
 fun breakIntoSystems(
     measures: List<EngravedMeasure>,
@@ -473,6 +474,7 @@ fun breakIntoSystems(
     firstHeader: Double,
     header: Double,
     maxMeasures: Int,
+    exact: Boolean = false,
 ): List<StaffSystem> {
     val systems = mutableListOf<StaffSystem>()
     var from = 0
@@ -483,9 +485,11 @@ fun breakIntoSystems(
         while (from + count < measures.size && count < maxMeasures) {
             val next = measures[from + count]
             needed += next.leftPadding + next.spacing.width + next.rightPadding
-            if (count > 0 && needed > available) break
+            if (count > 0 && needed > available && !exact) break
             count++
         }
+        // Lines hold 1, 2 or 4 measures: three break the four-bar phrasing.
+        if (count == 3) count = 2
         val line = measures.subList(from, from + count)
         val padding = line.sumOf { it.leftPadding + it.rightPadding }
         var stretch = (available - padding) / line.sumOf { it.spacing.width }
@@ -503,3 +507,9 @@ fun breakIntoSystems(
     }
     return systems
 }
+
+/** Staff spaces a line needs so that none of the lines of [perLine] measures gets cramped. */
+fun comfortableWidth(measures: List<EngravedMeasure>, firstHeader: Double, header: Double, perLine: Int): Double =
+    measures.chunked(perLine).withIndex().maxOfOrNull { (i, line) ->
+        (if (i == 0) firstHeader else header) + line.sumOf { it.leftPadding + it.spacing.width + it.rightPadding }
+    } ?: 0.0

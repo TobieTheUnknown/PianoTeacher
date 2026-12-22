@@ -75,8 +75,8 @@ export const parseMidiFile = async (file) => {
         const midi = new Midi(arrayBuffer);
         console.log("MIDI parsed:", midi.name, "Tracks:", midi.tracks.length);
 
-        // Create a new song from MIDI metadata
-        const song = createSong(midi.name || file.name.replace('.mid', ''));
+        // The name written inside a MIDI file is often just "Piano".
+        const song = createSong(file.name.replace(/\.midi?$/i, '').trim() || midi.name);
         const initialTempo = midi.header.tempos.find(event => event.ticks === 0);
         if (initialTempo) song.tempo = Math.round(initialTempo.bpm);
 
@@ -165,7 +165,17 @@ export const parseMidiFile = async (file) => {
         const soundsMinor = detectedKey.mode === 'minor'
             && getMidiNumber(`${detectedKey.note}4`) % 12 === getMidiNumber(`${minorTonic}4`) % 12
             && finalBass % 12 === getMidiNumber(`${minorTonic}4`) % 12;
-        song.key = explicitKey?.key ? (
+        // Many programs write C major for lack of an answer: the notes must agree.
+        const majorScale = [0, 2, 4, 5, 7, 9, 11];
+        const totalDuration = allMidiNotes.reduce((sum, note) => sum + note.duration, 0);
+        const outside = majorName => allMidiNotes
+            .filter(note => !majorScale.includes((note.midi - getMidiNumber(`${majorName}4`) + 120) % 12))
+            .reduce((sum, note) => sum + note.duration, 0) / totalDuration;
+        const detectedMajor = detectedKey.mode === 'minor'
+            ? Object.keys(relativeMinor).find(major => getMidiNumber(`${relativeMinor[major]}4`) % 12 === getMidiNumber(`${detectedKey.note}4`) % 12)
+            : detectedKey.note;
+        const notesAgree = explicitKey?.key && outside(explicitKey.key) <= outside(detectedMajor) + 0.03;
+        song.key = notesAgree ? (
             explicitKey.scale === 'minor' || soundsMinor
                 ? { note: minorTonic, mode: 'minor' }
                 : { note: explicitKey.key, mode: 'major' }

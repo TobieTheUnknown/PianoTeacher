@@ -27,8 +27,7 @@ import com.tobietheunknown.pianoteacher.utils.sortNotes
 import com.tobietheunknown.pianoteacher.utils.toWrittenNotes
 import com.tobietheunknown.pianoteacher.utils.MEASURE_EPSILON
 import com.tobietheunknown.pianoteacher.utils.detectChordOrArpeggio
-import com.tobietheunknown.pianoteacher.utils.detectSongKey
-import com.tobietheunknown.pianoteacher.utils.musicKeySignatureFromStored
+import com.tobietheunknown.pianoteacher.utils.songKey
 import com.tobietheunknown.pianoteacher.utils.sliceNotesForStaff
 import com.tobietheunknown.pianoteacher.audio.TimelineTransport
 import com.tobietheunknown.pianoteacher.audio.TransportSettings
@@ -135,6 +134,10 @@ class LearningViewModel(
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
 
+    /** A single tapped measure is sounding, as opposed to the whole piece. */
+    private val _isPreviewing = MutableStateFlow(false)
+    val isPreviewing: StateFlow<Boolean> = _isPreviewing.asStateFlow()
+
     /** Global measure index currently playing, -1 if stopped */
     private val _playingMeasureIndex = MutableStateFlow(-1)
     val playingMeasureIndex: StateFlow<Int> = _playingMeasureIndex.asStateFlow()
@@ -193,15 +196,9 @@ class LearningViewModel(
             val s = repo.getSong(songId)
             _masteredPhrases.value = repo.getMasteredPhrases(songId)
 
-            // Existing Android imports did not persist key provenance and older
-            // versions stored a simplistic "most frequent note = major tonic"
-            // guess. Keep the robust analysis authoritative whenever notes are
-            // available; the stored spelling remains a fallback for empty songs.
             // The key is set before the song, so that measures are built only once.
             if (s != null) {
-                _keySignature.value = withContext(Dispatchers.Default) {
-                    detectSongKey(s) ?: musicKeySignatureFromStored(s.key)
-                }
+                _keySignature.value = withContext(Dispatchers.Default) { songKey(s) }
             }
             _song.value = s
         }
@@ -307,7 +304,8 @@ class LearningViewModel(
 
     /** The complete MIDI timeline drives playback; measures are position snapshots. */
     fun play() {
-        if (_isPlaying.value) { pause(); return }
+        // During the preview of a tapped measure, play goes on from that measure.
+        if (_isPlaying.value && !_isPreviewing.value) { pause(); return }
         val s = song.value ?: return
         if (s.totalMeasures == 0) return
         startTimeline(_focusedMeasureIndex.value.coerceIn(0, s.totalMeasures - 1), s.totalMeasures, allowLoop = true, preroll = true)
@@ -323,13 +321,13 @@ class LearningViewModel(
     fun playMeasureSingle(globalIdx: Int) {
         val s = song.value ?: return
         if (globalIdx !in 0 until s.totalMeasures) return
-        startTimeline(globalIdx, globalIdx + 1)
+        startTimeline(globalIdx, globalIdx + 1, preview = true)
     }
 
     fun playMeasureHandSingle(globalIdx: Int, playRight: Boolean) {
         val s = song.value ?: return
         if (globalIdx !in 0 until s.totalMeasures) return
-        startTimeline(globalIdx, globalIdx + 1, forcedRightHand = playRight)
+        startTimeline(globalIdx, globalIdx + 1, preview = true, forcedRightHand = playRight)
     }
 
     fun playPhrase(phraseIdx: Int) {
@@ -344,12 +342,14 @@ class LearningViewModel(
         endMeasure: Int,
         allowLoop: Boolean = false,
         preroll: Boolean = false,
+        preview: Boolean = false,
         forcedRightHand: Boolean? = null,
     ) {
         val s = song.value ?: return
         cancelPlayback()
         val generation = playbackGeneration
         _isPlaying.value = true
+        _isPreviewing.value = preview
         _playbackBeat.value = startMeasure * s.beatsPerMeasure
         _focusedMeasureIndex.value = startMeasure
         playbackJob = viewModelScope.launch(audioPlaybackDispatcher) {
@@ -384,7 +384,8 @@ class LearningViewModel(
                     pressedKeys = { _pressedKeys.value },
                     publish = { beat, _ ->
                         if (generation == playbackGeneration) {
-                            val index = kotlin.math.floor(beat / s.beatsPerMeasure).toInt().coerceIn(0, s.totalMeasures - 1)
+                            // The last instant belongs to the measure that ends, not to the next one.
+                            val index = kotlin.math.floor(beat / s.beatsPerMeasure).toInt().coerceIn(0, endMeasure - 1)
                             _playbackBeat.value = beat
                             _playingMeasureIndex.value = index
                             _focusedMeasureIndex.value = index
@@ -395,6 +396,7 @@ class LearningViewModel(
             } finally {
                 if (generation == playbackGeneration) {
                     _isPlaying.value = false
+                    _isPreviewing.value = false
                     _playingMeasureIndex.value = -1
                 }
             }
@@ -406,6 +408,7 @@ class LearningViewModel(
         playbackJob?.cancel()
         playbackJob = null
         _isPlaying.value = false
+        _isPreviewing.value = false
         _playingMeasureIndex.value = -1
     }
 

@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -46,8 +47,10 @@ import com.tobietheunknown.pianoteacher.ui.common.NoteRows
 import com.tobietheunknown.pianoteacher.utils.ChordInfo
 import com.tobietheunknown.pianoteacher.utils.ClefMode
 import com.tobietheunknown.pianoteacher.utils.breakIntoSystems
+import com.tobietheunknown.pianoteacher.utils.comfortableWidth
 
 private val SCORE_MARGIN = 6.dp
+private val MIN_LINE_SPACING = 4.dp
 
 // ─── Main screen ─────────────────────────────────────────────────────────────
 
@@ -94,6 +97,7 @@ fun LearningScreen(
     val sections by vm.sections.collectAsState()
     val allMeasures by vm.allMeasures.collectAsState()
     val isPlaying by vm.isPlaying.collectAsState()
+    val isPreviewing by vm.isPreviewing.collectAsState()
     val playingMeasure by vm.playingMeasureIndex.collectAsState()
     val focusedMeasure by vm.focusedMeasureIndex.collectAsState()
     val hand by vm.playbackHand.collectAsState()
@@ -252,9 +256,9 @@ fun LearningScreen(
                     // Shared PlaybackDock (same look as the web app)
                     var loopEditorOpen by remember { mutableStateOf(false) }
                     com.tobietheunknown.pianoteacher.ui.common.PlaybackDock(
-                        playing = isPlaying,
+                        playing = isPlaying && !isPreviewing,
                         preparing = isPlaying && !audioReady,
-                        onPlayPause = { if (isPlaying) vm.stop() else vm.play() },
+                        onPlayPause = vm::play,
                         speed = (tempoPercent * 100).toInt(),
                         onSpeed = { pct ->
                             val newTempo = pct / 100f
@@ -346,16 +350,26 @@ fun LearningScreen(
                     .padding(padding)
             ) {
                 val meter = song!!.meter
-                val lineSpacing = if (isLandscape && maxHeight < 480.dp) 8.dp else 9.dp
+                val context = LocalContext.current
+                var perLine by remember { mutableIntStateOf(ThemePrefs.getMeasuresPerLine(context)) }
                 val pageWidth = maxWidth - SCORE_MARGIN * 2
-                val maxMeasures = if (pageWidth < 500.dp) 2 else 4
-                val systems = remember(score, keySignature, meter, pageWidth, lineSpacing) {
+                val firstHeader = sheetHeaderWidth(keySignature, meter)
+                val header = sheetHeaderWidth(keySignature, null)
+                val normalSpacing = if (isLandscape && maxHeight < 480.dp) 8.dp else 9.dp
+                // A chosen number of measures shrinks the staves until they fit.
+                val lineSpacing = remember(score, keySignature, meter, pageWidth, normalSpacing, perLine) {
+                    if (perLine == 0) normalSpacing
+                    else (pageWidth / comfortableWidth(score, firstHeader, header, perLine).toFloat())
+                        .coerceIn(MIN_LINE_SPACING, normalSpacing)
+                }
+                val systems = remember(score, keySignature, meter, pageWidth, lineSpacing, perLine) {
                     breakIntoSystems(
                         score,
                         width = (pageWidth / lineSpacing).toDouble(),
-                        firstHeader = sheetHeaderWidth(keySignature, meter),
-                        header = sheetHeaderWidth(keySignature, null),
-                        maxMeasures = maxMeasures,
+                        firstHeader = firstHeader,
+                        header = header,
+                        maxMeasures = if (perLine > 0) perLine else if (pageWidth < 500.dp) 2 else 4,
+                        exact = perLine > 0,
                     )
                 }
 
@@ -363,8 +377,10 @@ fun LearningScreen(
                 val playingSystem = systems.indexOfFirst { playingMeasure in it.firstMeasure..it.lastMeasure }
                 LaunchedEffect(playingSystem) {
                     if (playingSystem < 0) return@LaunchedEffect
-                    if (playingSystem < scoreState.firstVisibleItemIndex) scoreState.scrollToItem(playingSystem)
-                    else scoreState.animateScrollToItem(playingSystem)
+                    // The setting above the score is the first item of the list.
+                    val item = if (playingSystem == 0) 0 else playingSystem + 1
+                    if (item < scoreState.firstVisibleItemIndex) scoreState.scrollToItem(item)
+                    else scoreState.animateScrollToItem(item)
                 }
 
                 LazyColumn(
@@ -376,6 +392,12 @@ fun LearningScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
+                    item(key = "measures-per-line") {
+                        MeasuresPerLinePicker(perLine) {
+                            perLine = it
+                            ThemePrefs.setMeasuresPerLine(context, it)
+                        }
+                    }
                     items(systems, key = { it.firstMeasure }) { system ->
                         SheetSystemRow(
                             system = system,
@@ -484,6 +506,32 @@ fun LearningScreen(
     }
 }
 
+
+/** Choice of 1, 2 or 4 measures per line, or 0 to let the page decide. */
+@Composable
+private fun MeasuresPerLinePicker(selected: Int, onSelect: (Int) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Mesures par ligne", fontSize = 11.sp, color = TextTertiary, modifier = Modifier.padding(end = 4.dp))
+        for (count in listOf(0, 1, 2, 4)) {
+            val active = count == selected
+            Text(
+                if (count == 0) "Auto" else "$count",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (active) IndigoAccent else TextTertiary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (active) IndigoAccent.copy(alpha = 0.16f) else Color.Transparent)
+                    .selectable(selected = active, role = Role.RadioButton) { onSelect(count) }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
 
 // ─── Timeline beat row (used in mini strip) ───────────────────────────────────
 

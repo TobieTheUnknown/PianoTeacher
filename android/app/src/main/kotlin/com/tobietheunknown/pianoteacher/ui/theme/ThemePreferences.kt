@@ -130,6 +130,7 @@ object ThemePrefs {
     private const val PREF_NAME = "piano_teacher_prefs"
     private const val KEY_THEME = "app_theme"
     private const val KEY_METRO_VOL = "metronome_volume"
+    private const val KEY_MEASURES_PER_LINE = "score_measures_per_line"
     private const val KEY_RELEASE = "release_level"
     // Design system keys — mirror the web's localStorage entries so devices
     // sharing a backup can carry their preset over.
@@ -178,6 +179,14 @@ object ThemePrefs {
     fun setHands(context: Context, hands: HandPreset) {
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
             .putString(KEY_DESIGN_HANDS, hands.key).apply()
+    }
+
+    /** Measures on each line of the score: 1, 2, 4, or 0 to let the app choose. */
+    fun getMeasuresPerLine(context: Context): Int =
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getInt(KEY_MEASURES_PER_LINE, 0)
+
+    fun setMeasuresPerLine(context: Context, count: Int) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit().putInt(KEY_MEASURES_PER_LINE, count).apply()
     }
 
     fun getMetronomeVolume(context: Context): Int {
