@@ -1,5 +1,6 @@
 import { getMidiNumber } from '../models/song.js';
 import { quarterNotesPerMeasure } from './timing.js';
+import { groupNotes, sortNotes } from './noteTiming.js';
 
 /** Slice note onsets using quarter-note time, with separate visual divisions. */
 export function getMeasuresFromPhrase(phrase, timeSignature = { numerator: 4, denominator: 4 }) {
@@ -34,18 +35,18 @@ export function getMeasuresFromPhrase(phrase, timeSignature = { numerator: 4, de
         };
     };
 
-    const allNotes = [
+    // Reading order matters: tracks can be merged or split again by a hand
+    // separator, and files list chord notes in any order.
+    const allNotes = sortNotes([
         ...phrase.tracks.melody.map(n => ({ ...n, trackName: 'melody' })),
         ...phrase.tracks.chords.map(n => ({ ...n, trackName: 'chords' }))
-    ];
+    ]);
+    const buckets = Array.from({ length: Math.max(0, Math.ceil(phrase.length)) }, () => []);
+    for (const note of allNotes) buckets[Math.floor((note.startTime + EPSILON) / UNITS_PER_MEASURE)]?.push(note);
 
     for (let i = 0; i < phrase.length; i++) {
         const measureStart = i * UNITS_PER_MEASURE;
-        const measureEnd = (i + 1) * UNITS_PER_MEASURE;
-        const measuresNotes = allNotes.filter(n =>
-            n.startTime >= measureStart - EPSILON &&
-            n.startTime < measureEnd - EPSILON
-        );
+        const measuresNotes = buckets[i];
         const separator = getSeparatorForMeasure(i);
         const { rightHand, leftHand } = splitNotesByHand(measuresNotes, separator?.pitch);
         measures.push({
@@ -60,17 +61,5 @@ export function getMeasuresFromPhrase(phrase, timeSignature = { numerator: 4, de
     return measures;
 }
 
-export function groupNotesByTime(notes) {
-    const ONSET_EPSILON = 1e-6;
-    const groups = [];
-    const sorted = [...notes].sort((a, b) => a.startTime - b.startTime);
-    sorted.forEach(note => {
-        const lastGroup = groups[groups.length - 1];
-        if (lastGroup && Math.abs(lastGroup.startTime - note.startTime) < ONSET_EPSILON) {
-            lastGroup.notes.push(note);
-        } else {
-            groups.push({ startTime: note.startTime, notes: [note] });
-        }
-    });
-    return groups;
-}
+/** Group a hand's notes into single notes, chords and rolled chords. */
+export const groupNotesByTime = groupNotes;

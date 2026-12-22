@@ -21,7 +21,7 @@ class MusicRegressionTest {
         val notes = pitches.mapIndexed { i, pitch -> com.tobietheunknown.pianoteacher.data.model.NoteEvent("$i", pitch, i * 0.25, 0.25) }
         val segments = segmentRepeatedMotifs(notes)
         assertEquals(listOf(3, 2), segments.map { it.repetitions })
-        assertEquals(listOf(listOf(60,64,65), listOf(64,65)), segments.map { it.groups.map { g -> g.first().pitch } })
+        assertEquals(listOf(listOf(60,64,65), listOf(64,65)), segments.map { it.groups.map { g -> g.notes.single().pitch } })
     }
     @Test fun fastSequentialNotesAreNotCollapsedIntoChords() {
         val pitches = listOf(60,64,65,60,64,65)
@@ -30,7 +30,7 @@ class MusicRegressionTest {
         }
         val segments = segmentRepeatedMotifs(notes)
         assertEquals(2, segments.single().repetitions)
-        assertEquals(listOf(60,64,65), segments.single().groups.map { it.single().pitch })
+        assertEquals(listOf(60,64,65), segments.single().groups.map { it.notes.single().pitch })
     }
     @Test fun armureAndAccidentalMemory() {
         val key = musicKeySignatureFromStored(com.tobietheunknown.pianoteacher.data.model.KeySignature("G", "major"))!!
@@ -60,7 +60,7 @@ class MusicRegressionTest {
     @Test fun sustainedNotesBecomeTiedStaffFragments() {
         val note = com.tobietheunknown.pianoteacher.data.model.NoteEvent("held", 60, 3.0, 6.0)
         val fragments = (0..2).mapNotNull { measure ->
-            sliceNotesForStaff(listOf(note), measure * 4.0, (measure + 1) * 4.0).singleOrNull()
+            sliceNotesForStaff(listOf(WrittenNote(note)), measure * 4.0, (measure + 1) * 4.0).singleOrNull()
         }
         assertEquals(listOf(1.0, 4.0, 1.0), fragments.map { it.note.duration })
         assertEquals(listOf(false, true, true), fragments.map { it.tieFromPrevious })

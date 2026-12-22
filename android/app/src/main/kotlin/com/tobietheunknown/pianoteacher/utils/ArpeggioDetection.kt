@@ -231,10 +231,13 @@ fun identifyChordWithTolerance(
     if (!allowIncomplete) return null
 
     // INCOMPLETE 4-note chord: exactly 3 of a 4-tone template, no foreign tone.
+    // Added-tone chords come last: {La, Sib, Ré} is a Sib Maj7 without its
+    // fifth before it is a Maj7add11 without its fourth.
+    val (addedTone, plain) = CHORD_TEMPLATES.filter { it.intervals.size == 4 }
+        .partition { "add" in it.quality || "sus" in it.quality }
     val rootsToTry = listOf(bassPc) + pitchClasses.filter { it != bassPc }
     for (root in rootsToTry) {
-        for (template in CHORD_TEMPLATES) {
-            if (template.intervals.size != 4) continue
+        for (template in plain + addedTone) {
             val allowed = template.intervals.toSet()
             val intervals = pitchClasses.map { (it - root + 12) % 12 }
             if (pitchClasses.size == 3 && intervals.all { it in allowed }) {
@@ -341,7 +344,7 @@ data class PedalQualification(
 )
 
 /**
- * Measure-level PÉDALE qualifier: the hand has ≤2 distinct pitch classes AND its
+ * Measure-level PÉDALE qualifier: the hand plays ONE pitch class (octaves allowed) AND its
  * notes are either HELD (duration ≥ half the measure) or simply repeated. Sets
  * the octave flag when two simultaneous pitches sit exactly an octave apart.
  * Mirrors web qualifyPedalMeasure.
@@ -372,7 +375,8 @@ fun qualifyPedalMeasure(
     }
 
     val pcs = allPitches.map { it % 12 }.toSet()
-    if (pcs.size > 2) return null
+    // Anything more is a chord or a melody whose notes must stay visible.
+    if (pcs.size > 1) return null
 
     val held = maxDuration >= span / 2.0
     val repeated = groups.size >= 2
@@ -459,7 +463,7 @@ fun qualifyArpeggioMeasure(
 /**
  * Detect whether the EXACT ordered pitch-class sequence repeats N times across
  * the measure's notes. Returns the repetition count (N ≥ 1) and the notes of
- * ONE cycle. Mirrors detectArpeggioMotifs' `exactCycle` branch: a ×N only when
+ * ONE cycle: a ×N only when
  * the motif LITERALLY repeats (pitch classes, ordered).
  */
 private fun exactCycleReps(pitches: List<Int>): Pair<Int, List<Int>> {
@@ -476,31 +480,6 @@ private fun exactCycleReps(pitches: List<Int>): Pair<Int, List<Int>> {
         if (matches) return (total / cycleLen) to pitches.take(cycleLen)
     }
     return 1 to pitches
-}
-
-/**
- * Display-cycle length for grouping note chips one row per occurrence
- * (mirrors the web's detectArpeggioMotifs "distinct chords per cycle"
- * branch, which yields rows of 4 on Departure's do-mib-sol-mib /
- * sol-mib-sol-mib halves):
- *   1. exact literal cycle (the ×N case) → that cycle length;
- *   2. else a cycle length 3..6 dividing the count where the BASS pitch
- *      class changes between cycles (distinct sub-figures);
- *   3. else null — caller falls back to a freely wrapped flow.
- */
-fun displayCycleLen(orderedPitches: List<Int>): Int? {
-    val n = orderedPitches.size
-    if (n < 4) return null
-    val (reps, cycle) = exactCycleReps(orderedPitches)
-    if (reps > 1) return cycle.size
-    for (cycleLen in 3..minOf(6, n / 2)) {
-        if (n % cycleLen != 0) continue
-        val basePc = orderedPitches[0] % 12
-        for (i in 1 until n / cycleLen) {
-            if (orderedPitches[i * cycleLen] % 12 != basePc) return cycleLen
-        }
-    }
-    return null
 }
 
 /**
@@ -604,9 +583,6 @@ data class MeasureRoles(
     val harmony: MeasureHarmony?,
     val leftRole: HandRole?,
     val rightRole: HandRole?,
-    // Kept for Détail-ON MotifRows grouping (note chips grouped by motif).
-    val leftOstinato: OstinatoQualification?,
-    val rightOstinato: OstinatoQualification?,
 )
 
 /**
@@ -714,8 +690,6 @@ fun computeMeasureRoles(
             harmony = harmonies[i],
             leftRole = leftRole,
             rightRole = rightRole,
-            leftOstinato = if (leftOstinatoActive[i]) leftOstinato[i] else null,
-            rightOstinato = if (rightOstinatoActive[i]) rightOstinato[i] else null,
         )
     }
 }

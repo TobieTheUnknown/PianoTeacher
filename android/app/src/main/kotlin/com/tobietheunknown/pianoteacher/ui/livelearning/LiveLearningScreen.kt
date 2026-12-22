@@ -1,16 +1,11 @@
 package com.tobietheunknown.pianoteacher.ui.livelearning
 
-import com.tobietheunknown.pianoteacher.utils.segmentRepeatedMotifs
-import com.tobietheunknown.pianoteacher.utils.RepeatedMotif
-
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -28,10 +23,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -45,9 +41,14 @@ import com.tobietheunknown.pianoteacher.ui.common.PlaybackDock
 import com.tobietheunknown.pianoteacher.ui.common.HandMode
 import com.tobietheunknown.pianoteacher.ui.common.PhraseRange
 import com.tobietheunknown.pianoteacher.ui.common.fixedKeyboardRange
+import com.tobietheunknown.pianoteacher.ui.common.NoteRows
+import com.tobietheunknown.pianoteacher.ui.common.WrapRow
+import com.tobietheunknown.pianoteacher.ui.learning.HandNotes
 import com.tobietheunknown.pianoteacher.ui.learning.LearningViewModel
 import com.tobietheunknown.pianoteacher.ui.learning.MeasureData
 import com.tobietheunknown.pianoteacher.ui.theme.*
+import com.tobietheunknown.pianoteacher.utils.HandPart
+import com.tobietheunknown.pianoteacher.utils.HandRole
 
 // File-level color palette: hoisted out of Canvas DrawScope to avoid per-frame
 // allocations. Without this, each Color() literal inside the per-note forEach
@@ -75,9 +76,6 @@ private val LL_ICON_GRAY get() = TextSecondary
 private val LL_KEY_WHITE get() = KeyWhite
 private val LL_KEY_WHITE_SHADOW get() = KeyWhiteShadow
 private val LL_KEY_BLACK get() = KeyBlack
-
-private fun noteName(pitch: Int, keySignature: MusicKeySignature? = null): String =
-    com.tobietheunknown.pianoteacher.utils.midiToFrench(pitch, showOctave = false, keySignature = keySignature)
 
 /**
  * Apprentissage mobile — measure-by-measure cards with real data.
@@ -107,6 +105,7 @@ fun LiveLearningScreen(
     val loopEnd by vm.loopEnd.collectAsState()
     val showDetails by vm.showDetails.collectAsState()
     val keySignature by vm.keySignature.collectAsState()
+    val playbackBeat = vm.playbackBeat.collectAsState()
     val listenMode by vm.listenMode.collectAsState()
     val audioReady by vm.audioReady.collectAsState()
 
@@ -114,14 +113,6 @@ fun LiveLearningScreen(
 
     val totalMeasures = allMeasures.size
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-
-    // Single measure duration computation, shared across all cells in the
-    // LazyColumn so we don't recompute (and re-allocate) per cell every recomp.
-    val measureDurationMs = remember(song?.tempo, song?.beatsPerMeasure, tempoPercent) {
-        val bpm = song?.tempo ?: 120
-        val bpmPerMeasure = song?.beatsPerMeasure ?: 4.0
-        ((60_000.0 * bpmPerMeasure) / (bpm * tempoPercent).coerceAtLeast(1f)).toLong()
-    }
 
     // Auto-scroll to the group containing the playing measure.
     LaunchedEffect(playingMeasure) {
@@ -250,7 +241,7 @@ fun LiveLearningScreen(
                                                     beatsPerMeasure = song?.beatsPerMeasure ?: 4.0,
                                                     isCurrent = globalIdx == focusedMeasure || globalIdx == playingMeasure,
                                                     isPlaying = isPlaying && globalIdx == playingMeasure,
-                                                    measureDurationMs = measureDurationMs,
+                                                    playbackBeat = playbackBeat,
                                                     showDetails = showDetails,
                                                     keySignature = keySignature,
                                                     onClick = onCellClick,
@@ -377,9 +368,9 @@ private fun MeasureCardCompact(
     beatsPerMeasure: Double,
     isCurrent: Boolean,
     isPlaying: Boolean,
+    playbackBeat: State<Double>,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    measureDurationMs: Long = 2000L,
     showDetails: Boolean = false,
     keySignature: MusicKeySignature? = null,
 ) {
@@ -413,62 +404,8 @@ private fun MeasureCardCompact(
                 )
             }
 
-            // ── RIGHT hand (melody) ──────────────────────────────────────────
-            //   Détail OFF + a role → role badge only.
-            //   Détail OFF + no role → wrapped melody note chips.
-            //   Détail ON → badge (if any) at top, then MotifRows / NotesRow below.
-            val rightSegments = remember(measure.melodyNotes) { segmentRepeatedMotifs(measure.melodyNotes) }
-            val rightRole = measure.rightRole
-            when {
-                rightSegments.any { it.repetitions > 1 } ->
-                    RepeatedMotifRows(rightSegments, CyanMelody, keySignature)
-                !showDetails && rightRole != null ->
-                    HandRoleBadge(rightRole, hand = HandSide.RIGHT)
-                !showDetails ->
-                    NotesRow(measure.melodyNotes, color = CyanMelody, keySignature = keySignature)
-                else -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (rightRole != null) {
-                        HandRoleBadge(rightRole, hand = HandSide.RIGHT)
-                    }
-                    when {
-                        measure.rightOstinato != null && measure.melodyNotes.isNotEmpty() ->
-                            MotifRows(measure.melodyNotes, measure.rightOstinato!!.motifPcs.size, CyanMelody, keySignature = keySignature)
-                        chordCycleLen(rightRole, measure.melodyNotes) != null ->
-                            MotifRows(measure.melodyNotes, chordCycleLen(rightRole, measure.melodyNotes)!!, CyanMelody, keySignature = keySignature)
-                        else -> NotesRow(measure.melodyNotes, color = CyanMelody, keySignature = keySignature)
-                    }
-                }
-            }
-
-            // ── LEFT hand (chords) ───────────────────────────────────────────
-            //   Détail OFF + a role → role badge only.
-            //   Détail OFF + no role + notes → ≤4 note chips + "…".
-            //   Détail OFF + no role + no notes → empty spacer.
-            //   Détail ON → badge (if any) at top, then MotifRows / NotesRow below.
-            val leftSegments = remember(measure.chordNotes) { segmentRepeatedMotifs(measure.chordNotes) }
-            val leftRole = measure.leftRole
-            when {
-                leftSegments.any { it.repetitions > 1 } ->
-                    RepeatedMotifRows(leftSegments, PinkChords, keySignature)
-                !showDetails && leftRole != null ->
-                    HandRoleBadge(leftRole, hand = HandSide.LEFT)
-                !showDetails && measure.chordNotes.isNotEmpty() ->
-                    NotesRow(measure.chordNotes, color = PinkChords, keySignature = keySignature)
-                !showDetails ->
-                    Box(modifier = Modifier.fillMaxWidth().height(18.dp))
-                else -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (leftRole != null) {
-                        HandRoleBadge(leftRole, hand = HandSide.LEFT)
-                    }
-                    when {
-                        measure.leftOstinato != null && measure.chordNotes.isNotEmpty() ->
-                            MotifRows(measure.chordNotes, measure.leftOstinato!!.motifPcs.size, PinkChords, keySignature = keySignature)
-                        chordCycleLen(leftRole, measure.chordNotes) != null ->
-                            MotifRows(measure.chordNotes, chordCycleLen(leftRole, measure.chordNotes)!!, PinkChords, keySignature = keySignature)
-                        else -> NotesRow(measure.chordNotes, color = PinkChords, keySignature = keySignature)
-                    }
-                }
-            }
+            HandNotesBlock(measure.melody, measure.rightRole, HandSide.RIGHT, showDetails, keySignature)
+            HandNotesBlock(measure.chords, measure.leftRole, HandSide.LEFT, showDetails, keySignature)
 
             // Beat strip with cyan/pink dots aligned to note startTime
             BeatStrip(
@@ -477,7 +414,7 @@ private fun MeasureCardCompact(
                 isPlaying = isPlaying,
                 melody = measure.melodyNotes,
                 chords = measure.chordNotes,
-                measureDurationMs = measureDurationMs,
+                position = { playbackBeat.value / beatsPerMeasure - measure.globalIndex },
             )
         }
 
@@ -509,40 +446,53 @@ private fun MeasureCardCompact(
 private enum class HandSide { RIGHT, LEFT }
 
 /**
- * Détail-ON cycle length for a CHORD-REDUCIBLE arpeggio hand — mirrors the web
- * `arpeggioBadge && motifInfo.notesPerCycle` MotifRows path. The role is a
- * HandRole.Ostinato with a literal motif absent (`ostinato == null`) whose
- * exact ordered cycle repeats (`chordReps > 1`). One cycle spans
- * noteCount / chordReps notes, so we chunk the ordered notes by that length.
- * Returns null when the hand is not a chord-reducible arpeggio with a real ×N
- * (the caller then falls back to a wrapped NotesRow — never a single line).
+ * One hand on a measure card. Without Détail, chords (struck or broken),
+ * ostinatos and pedals are named by a badge and only the other notes are
+ * written. With Détail, every note is written below the badges.
  */
-private fun chordCycleLen(
-    role: com.tobietheunknown.pianoteacher.utils.HandRole?,
-    notes: List<NoteEvent>,
-): Int? {
-    val ost = role as? com.tobietheunknown.pianoteacher.utils.HandRole.Ostinato ?: return null
-    // Literal-motif ostinatos are handled by the dedicated leftOstinato /
-    // rightOstinato MotifRows branch; this path is the chord-reducible one.
-    if (ost.ostinato != null) return null
-    val noteCount = notes.size
-    if (noteCount <= 0) return null
-    if (ost.chordReps > 1 && noteCount % ost.chordReps == 0) {
-        return noteCount / ost.chordReps
+@Composable
+private fun HandNotesBlock(
+    notes: HandNotes,
+    role: HandRole?,
+    hand: HandSide,
+    showDetails: Boolean,
+    keySignature: MusicKeySignature?,
+) {
+    val tone = handSideColor(hand)
+    val isNamed = notes.summary.isNotEmpty() && notes.summary.all { it is HandPart.Chord }
+    Column(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (role != null && !isNamed) {
+            HandRoleBadge(role, tone)
+        } else {
+            // Neighbouring badges share a line.
+            val badges = mutableListOf<HandPart.Chord>()
+            notes.summary.forEachIndexed { i, part ->
+                when (part) {
+                    is HandPart.Chord -> {
+                        badges += part
+                        if (notes.summary.getOrNull(i + 1) !is HandPart.Chord) {
+                            val line = badges.toList()
+                            badges.clear()
+                            WrapRow(4.dp) { line.forEach { ChordBadge(it.label, it.repetitions, tone) } }
+                        }
+                    }
+                    is HandPart.Notes -> if (!showDetails) NoteRows(part.rows, tone, keySignature)
+                }
+            }
+        }
+        if (showDetails) NoteRows(notes.rows, tone, keySignature)
     }
-    // No literal ×N: fall back to the display-cycle search (distinct-bass
-    // sub-figures — Departure's do-mib-sol-mib / sol-mib-sol-mib halves).
-    return com.tobietheunknown.pianoteacher.utils.displayCycleLen(
-        notes.sortedBy { it.startTime }.map { it.pitch }
-    )
 }
 
 @Composable
 private fun handSideColor(hand: HandSide): Color =
     if (hand == HandSide.RIGHT) CyanMelody else PinkChords
 
-/** Small "Détail" pill toggle in the header — ON shows the full per-note
- *  breakdown, OFF shows the combined arpeggio-badge layout. */
+/** Small "Détail" pill toggle in the header — ON writes every note,
+ *  OFF names chords instead. */
 @Composable
 private fun DetailToggle(active: Boolean, onClick: () -> Unit) {
     Box(
@@ -566,113 +516,87 @@ private fun DetailToggle(active: Boolean, onClick: () -> Unit) {
     }
 }
 
+@Composable
+private fun HandRoleBadge(role: HandRole, tone: Color) {
+    when (role) {
+        is HandRole.Ostinato -> {
+            val chord = role.chordLabel
+            if (chord != null) {
+                ChordBadge(chord, role.chordReps, tone)
+            } else if (role.ostinato != null) {
+                val motif = role.ostinato.motifLabels.joinToString("·")
+                val times = role.ostinato.repetitions
+                RoleBadge(motif, "Ostinato $motif, joué $times fois", tone, times) { OstinatoGlyph(tone) }
+            }
+        }
+        is HandRole.Pedal -> {
+            val (label, octave) = role.pedal
+            RoleBadge(
+                label = if (octave) "$label · 8va" else label,
+                description = "Pédale $label${if (octave) " à l’octave" else ""}, note tenue ou répétée",
+                tone = tone,
+            ) { PedalGlyph(tone) }
+        }
+    }
+}
+
+@Composable
+private fun ChordBadge(label: String, repetitions: Int, tone: Color) =
+    RoleBadge(label, "Accord $label", tone, repetitions) { ChordGlyph(tone) }
+
 /**
- * Renders the resolved per-hand role badge (arpège / ostinato / pédale) for a
- * measure card, hand-colored. The harmonic degree lives ONLY in the watermark,
- * so role badges no longer carry it. Mirrors web HandRoleBadge.
+ * Framed badge shared by chords, ostinatos and pedals: the icon says which one
+ * it is, the text only names it. [description] spells it out for TalkBack.
  */
 @Composable
-private fun HandRoleBadge(
-    role: com.tobietheunknown.pianoteacher.utils.HandRole,
-    hand: HandSide,
-) {
-    when (role) {
-        is com.tobietheunknown.pianoteacher.utils.HandRole.Ostinato ->
-            OstinatoRoleBadge(role, hand)
-        is com.tobietheunknown.pianoteacher.utils.HandRole.Pedal ->
-            PedalRoleBadge(role.pedal, hand)
-    }
-}
-
-// Shared dense role-chip frame: 11sp bold, padding ~3×8dp, radius 8dp.
-@Composable
-private fun RoleChip(
+private fun RoleBadge(
+    label: String,
+    description: String,
     tone: Color,
-    contentDesc: String,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
+    repetitions: Int = 1,
+    glyph: @Composable () -> Unit,
 ) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(tone.copy(alpha = 0.14f))
-            .border(2.dp, tone, RoundedCornerShape(8.dp))
-            .semantics { contentDescription = contentDesc }
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-    ) { content() }
-}
-
-@Composable
-private fun OstinatoRoleBadge(
-    role: com.tobietheunknown.pianoteacher.utils.HandRole.Ostinato,
-    hand: HandSide,
-) {
-    // Unified badge (user decision): every badged figure repeats across ≥2
-    // measures, so it IS an ostinato — "arpège" survives in the description.
-    val tone = handSideColor(hand)
-    val isChord = role.chordLabel != null
-    val label: String
-    val desc: String
-    val reps: Int
-    if (isChord) {
-        label = "Ostinato ${role.chordLabel ?: ""}"
-        val altMention = if (role.chordAltered)
-            " — altération" + (role.chordAlteredNote?.let { " ($it)" } ?: "")
-        else ""
-        desc = "Ostinato — accord ${role.chordLabel} égrené (arpège)$altMention"
-        reps = role.chordReps
-    } else {
-        val notes = role.ostinato!!.motifLabels.joinToString("·")
-        label = "Ostinato $notes"
-        desc = "Ostinato — motif répété ${role.ostinato.repetitions}× ($notes)"
-        reps = role.ostinato.repetitions
-    }
     Row(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RoleChip(tone, desc, modifier = Modifier.weight(1f, fill = false)) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OstinatoGlyph(tone)
-                Text(
-                    label,
-                    color = tone, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.2.sp, maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
-            }
-        }
-        if (reps > 1) {
+        Row(
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .clip(RoundedCornerShape(8.dp))
+                .background(tone.copy(alpha = 0.14f))
+                .border(2.dp, tone, RoundedCornerShape(8.dp))
+                .clearAndSetSemantics { contentDescription = description }
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            glyph()
             Text(
-                "×$reps",
-                color = tone.copy(alpha = 0.8f), fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
+                label,
+                color = tone, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                letterSpacing = 0.2.sp, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
+        }
+        if (repetitions > 1) {
+            Text("×$repetitions", color = tone, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
 
+// Stacked note heads on one stem — reads as a chord.
 @Composable
-private fun PedalRoleBadge(
-    pedal: com.tobietheunknown.pianoteacher.utils.PedalQualification,
-    hand: HandSide,
-) {
-    val tone = handSideColor(hand)
-    val desc = if (pedal.octave) "Pédale jouée en octave (8va)" else "Pédale — note tenue / répétée"
-    RoleChip(tone, desc) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PedalGlyph(tone)
-            Text(
-                "Pédale ${pedal.label}" + if (pedal.octave) " · 8va" else "",
-                color = tone, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                letterSpacing = 0.2.sp,
-            )
+private fun ChordGlyph(tone: Color) {
+    Canvas(modifier = Modifier.size(width = 11.dp, height = 14.dp)) {
+        val head = Size(7.2.dp.toPx(), 3.dp.toPx())
+        val stemX = 9.dp.toPx()
+        drawLine(
+            tone, Offset(stemX, 12.dp.toPx()), Offset(stemX, 1.dp.toPx()),
+            strokeWidth = 1.2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round,
+        )
+        for (y in listOf(4, 8, 12)) {
+            drawOval(tone, Offset(1.8.dp.toPx(), y.dp.toPx() - head.height / 2), head)
         }
     }
 }
@@ -716,79 +640,6 @@ private fun PedalGlyph(tone: Color) {
     }
 }
 
-/**
- * Détail-ON note chips for an ostinato hand, grouped BY MOTIF OCCURRENCE — one
- * Row per repetition; the last row may be the truncated prefix. Mirrors web
- * MotifRows.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun MotifRows(notes: List<NoteEvent>, motifLen: Int, tone: Color, keySignature: MusicKeySignature? = null) {
-    val labels = remember(notes, keySignature) {
-        notes.sortedBy { it.startTime }.map { noteName(it.pitch, keySignature) }
-    }
-    val rows = remember(labels, motifLen) {
-        if (motifLen <= 0) listOf(labels) else labels.chunked(motifLen)
-    }
-    Column(
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-        modifier = Modifier.heightIn(min = 18.dp),
-    ) {
-        rows.forEach { row ->
-            // Each motif occurrence is itself a FlowRow so a long cycle wraps to
-            // the next line instead of overflowing the card width.
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                row.forEach { lab ->
-                    NoteChip(lab, tone)
-                }
-            }
-        }
-    }
-}
-
-/** Small dense note chip — 10sp bold, padding ~1×5dp, rounded 4dp. */
-@Composable
-private fun NoteChip(label: String, tone: Color) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(tone.copy(alpha = 0.22f))
-            .border(1.dp, tone.copy(alpha = 0.5f), RoundedCornerShape(4.dp))
-            .padding(horizontal = 5.dp, vertical = 1.dp),
-    ) {
-        Text(label, color = tone, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun NotesRow(notes: List<NoteEvent>, color: Color, keySignature: MusicKeySignature? = null) {
-    val labels = remember(notes, keySignature) {
-        notes
-            .sortedBy { it.startTime }
-            .map { noteName(it.pitch, keySignature) }
-            .take(16)
-    }
-    if (labels.isEmpty()) {
-        Box(modifier = Modifier.fillMaxWidth().height(18.dp))
-        return
-    }
-    // FlowRow so a long sequence wraps onto multiple lines instead of
-    // overflowing the card on a single unreadable line (the Détail-ON bug).
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        labels.forEach { lab ->
-            NoteChip(lab, color)
-        }
-    }
-}
-
 @Composable
 private fun BeatStrip(
     beatsPerMeasure: Double,
@@ -796,24 +647,10 @@ private fun BeatStrip(
     isPlaying: Boolean,
     melody: List<NoteEvent>,
     chords: List<NoteEvent>,
-    measureDurationMs: Long = 2000L,
+    position: () -> Double,
 ) {
     // Two-row visible track: cyan dots on top, pink dots on bottom, with
     // a thicker divider mid-line and brighter dots.
-    // Wall-clock playhead progress within the active measure.
-    val playheadFrac by androidx.compose.runtime.produceState(
-        initialValue = 0f,
-        isCurrent, isPlaying, measureDurationMs,
-    ) {
-        if (!(isCurrent && isPlaying)) { value = 0f; return@produceState }
-        val start = android.os.SystemClock.elapsedRealtime()
-        while (true) {
-            val elapsed = android.os.SystemClock.elapsedRealtime() - start
-            value = ((elapsed.toFloat() / measureDurationMs.coerceAtLeast(1L)) % 1f).coerceIn(0f, 1f)
-            kotlinx.coroutines.delay(16)
-        }
-    }
-
     Box(modifier = Modifier
         .fillMaxWidth()
         .height(22.dp)) {
@@ -858,42 +695,22 @@ private fun BeatStrip(
                 drawCircle(color = LL_CHORD_GLOW, radius = 7f, center = Offset(x, pinkY))
                 drawCircle(color = LL_CHORD_BRIGHT, radius = 4f, center = Offset(x, pinkY))
             }
-            // Playhead — accent vertical line scrubbing across the strip
-            if (isCurrent && isPlaying) {
-                val px = w * playheadFrac
+        }
+        // Accent line scrubbing across the strip. Its own canvas, so that only the
+        // line is repainted at every frame.
+        if (isCurrent && isPlaying) {
+            Canvas(modifier = Modifier.fillMaxSize().graphicsLayer()) {
+                val px = size.width * position().coerceIn(0.0, 1.0).toFloat()
                 drawRect(
                     color = LL_PLAYHEAD_GLOW,
                     topLeft = Offset(px - 6f, 0f),
-                    size = Size(12f, h),
+                    size = Size(12f, size.height),
                 )
                 drawRect(
                     color = LL_PLAYHEAD_CORE,
                     topLeft = Offset(px - 1f, 0f),
-                    size = Size(2f, h),
+                    size = Size(2f, size.height),
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun RepeatedMotifRows(segments: List<RepeatedMotif>, tone: Color, keySignature: MusicKeySignature?) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        segments.forEach { segment ->
-            val motif = segment.groups.joinToString(" ") { group -> group.joinToString(" + ") { noteName(it.pitch, keySignature) } }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                NoteChip(label = motif, tone = tone)
-                if (segment.repetitions > 1) {
-                    Text(
-                        text = "×${segment.repetitions}",
-                        color = tone.copy(alpha = 0.82f),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
             }
         }
     }

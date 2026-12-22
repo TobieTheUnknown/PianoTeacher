@@ -2,6 +2,7 @@ import React, { useMemo, useState, useCallback, useEffect, useRef } from 'react'
 import { getFrenchNoteName, getFrenchKeyName } from '../models/song';
 import { analyzeSong } from '../utils/analyzeSong.js';
 import { quarterNotesPerMeasure } from '../utils/timing.js';
+import { withChromaticSpelling } from '../utils/sheetMusic.js';
 import { audioEngine } from '../services/AudioEngine';
 import { useDeviceContext } from '../hooks/useDeviceContext';
 import { CoordinationTimeline } from './learn/CoordinationTimeline';
@@ -25,8 +26,7 @@ const ROLE_BADGE_STYLE = {
     gap: 4,
     padding: '3px 8px',
     borderRadius: 8,
-    // Dense enough that "Ostinato Fa·Sib·La ×2" fits a 4-column card
-    // without ellipsizing.
+    // Dense enough for two chord names side by side in a 4-column card.
     fontSize: 11,
     fontWeight: 800,
     letterSpacing: '0.01em',
@@ -47,57 +47,50 @@ function OstinatoGlyph() {
     );
 }
 
-const OstinatoBadge = React.memo(function OstinatoBadge({ ostInfo, hand = 'left' }) {
-    // Unified badge for both chord-reducible arpeggios and literal motif ostinatos.
-    // ostInfo shape:
-    //   { kind: 'chord', label: 'Do', reps: 1, altered: false, alteredNoteName: null }
-    //   { kind: 'motif', motifLabels: ['Fa','Sib','La'], repetitions: 2 }
+// Stacked note heads on one stem — reads as a chord.
+function ChordGlyph() {
+    return (
+        <svg width="11" height="14" viewBox="0 0 11 14" fill="none" aria-hidden
+            style={{ flexShrink: 0 }}>
+            <path d="M9 12 L9 1" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+            {[4, 8, 12].map(y => (
+                <ellipse key={y} cx="5.4" cy={y} rx="3.6" ry="1.5" fill="currentColor" />
+            ))}
+        </svg>
+    );
+}
+
+// Framed badge shared by chords, ostinatos and pedals: the icon says which one
+// it is, the text only names it. The tooltip spells it out.
+const RoleBadge = React.memo(function RoleBadge({ glyph, label, title, repetitions = 1, hand }) {
     const t = handTokens(hand);
-
-    let displayLabel, titleText, repsEl;
-
-    if (ostInfo.kind === 'chord') {
-        displayLabel = `Ostinato ${ostInfo.label}`;
-        const altMention = ostInfo.altered
-            ? `${ostInfo.alteredNoteName ? ` — altération : ${ostInfo.alteredNoteName}` : ' — accord altéré/incomplet'}`
-            : '';
-        titleText = `Ostinato — accord ${ostInfo.label} égrené (arpège)${altMention}`;
-        // ×N only when the exact ordered cycle repeats
-        repsEl = ostInfo.reps > 1
-            ? <span style={{ fontSize: '0.78em', opacity: 0.8, flexShrink: 0 }}>×{ostInfo.reps}</span>
-            : null;
-    } else {
-        // kind === 'motif'
-        const notes = ostInfo.motifLabels.join('·');
-        displayLabel = `Ostinato ${notes}`;
-        titleText = `Ostinato — motif répété ${ostInfo.repetitions}× (${notes})`;
-        repsEl = ostInfo.repetitions > 1
-            ? <span style={{ fontSize: '0.78em', opacity: 0.8, flexShrink: 0 }}>×{ostInfo.repetitions}</span>
-            : null;
-    }
-
     return (
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: '100%', minWidth: 0 }}>
             <span
-                title={titleText}
+                role="img"
+                title={title}
+                aria-label={title}
                 style={{
                     ...ROLE_BADGE_STYLE,
                     background: t.bg, border: `2px solid ${t.border}`, color: t.fg,
                     maxWidth: '100%', minWidth: 0,
                 }}
             >
-                <OstinatoGlyph />
-                <span style={{
-                    minWidth: 0,
-                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                }}>
-                    {displayLabel}
+                {glyph}
+                <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {label}
                 </span>
             </span>
-            {repsEl}
+            {repetitions > 1 && (
+                <strong style={{ color: t.fg, fontSize: 11, flexShrink: 0 }}>×{repetitions}</strong>
+            )}
         </span>
     );
 });
+
+function ChordBadge({ label, repetitions, hand }) {
+    return <RoleBadge glyph={<ChordGlyph />} label={label} title={`Accord ${label}`} repetitions={repetitions} hand={hand} />;
+}
 
 // Sustained-line glyph for a pédale (a single long held tone).
 function PedalGlyph() {
@@ -109,19 +102,6 @@ function PedalGlyph() {
         </svg>
     );
 }
-
-const PedalBadge = React.memo(function PedalBadge({ pedal, hand = 'left' }) {
-    const t = handTokens(hand);
-    return (
-        <span
-            title={pedal.octave ? 'Pédale jouée en octave (8va)' : 'Pédale — note tenue / répétée'}
-            style={{ ...ROLE_BADGE_STYLE, background: t.bg, border: `2px solid ${t.border}`, color: t.fg }}
-        >
-            <PedalGlyph />
-            Pédale {pedal.label}{pedal.octave ? ' · 8va' : ''}
-        </span>
-    );
-});
 
 // Combined-harmony badge — belongs to BOTH hands, so it is NEUTRAL (no hand
 // color). Sits top-right next to the measure number. "SIB Maj7/Ré · VI".
@@ -153,132 +133,104 @@ const HarmonyBadge = React.memo(function HarmonyBadge({ harmony, keySignature })
     );
 });
 
-function RepeatedMotifRows({ segments, hand, displayNoteName, keySignature }) {
-    return <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 5 }}>
-        {segments.map((segment, index) => <div key={index} style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'baseline', color: `var(--hand-${hand})`, fontSize: 12 }}>
-            {segment.groups.map((group, i) => <span key={i}>
-                {group.notes.map(note => displayNoteName(note.pitch, keySignature)).join(' + ')}
-            </span>)}
-            {segment.repetitions > 1 && <strong>×{segment.repetitions}</strong>}
-        </div>)}
-    </div>;
-}
-
-// ── MotifRows ────────────────────────────────────────────────────────────────
-// Détails ON for an ostinato hand: the note pills are grouped by MOTIF
-// occurrence — one row per repetition (the last row may be the truncated
-// prefix). "do ré mi fa do ré mi fa" → two rows of "do ré mi fa".
-function MotifRows({ labels, motifLen, hand, isMobile }) {
-    const rows = [];
-    for (let i = 0; i < labels.length; i += motifLen) {
-        rows.push(labels.slice(i, i + motifLen));
+// ── NoteRows ─────────────────────────────────────────────────────────────────
+// The notes of one hand, in playing order. One pill per gesture: a chord is a
+// single pill read from bottom to top, "≀" marks a rolled chord. Rows follow the
+// beat, and a repeated motif is written once with ×N.
+function NoteRows({ rows, hand, displayNoteName, keySignature, showOctaves, isMobile }) {
+    // "Sol ré sol ré" may hop between octaves: name the octave when the same
+    // note name stands for different keys.
+    const pitches = new Set(rows.flatMap(row => row.groups.flatMap(group => group.notes.map(n => n.pitch))));
+    const ambiguous = new Set();
+    for (const pitch of pitches) {
+        for (const other of pitches) if (pitch !== other && (pitch - other) % 12 === 0) ambiguous.add(pitch);
     }
-    const pillStyle = {
+    const pill = {
         fontSize: isMobile ? 8.5 : 9.5, fontWeight: 600,
         padding: isMobile ? '1px 4px' : '2px 5px',
         borderRadius: 4,
         background: `var(--hand-${hand}-dim)`,
         color: `var(--hand-${hand})`,
         border: `1px solid var(--hand-${hand}-border)`,
+        whiteSpace: 'nowrap',
     };
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: isMobile ? 2 : 3, minHeight: 18 }}>
             {rows.map((row, ri) => (
-                <div key={ri} style={{ display: 'flex', flexWrap: 'wrap', gap: isMobile ? 2 : 3 }}>
-                    {row.map((n, i) => (
-                        <span key={i} style={pillStyle}>{n}</span>
+                <div key={ri} style={{ display: 'flex', flexWrap: 'wrap', gap: isMobile ? 2 : 3, alignItems: 'center' }}>
+                    {row.groups.map((group, gi) => (
+                        <span key={gi} style={pill} title={group.rolled ? 'Accord arpégé' : undefined}>
+                            {group.rolled && '≀ '}
+                            {group.notes.map((note, ni) => (
+                                <React.Fragment key={ni}>
+                                    {ni > 0 && <span style={{ opacity: 0.55 }}> + </span>}
+                                    {displayNoteName(note.pitch, keySignature)}
+                                    {!showOctaves && ambiguous.has(note.pitch) && (
+                                        <sub style={{ fontSize: '0.72em', opacity: 0.75, lineHeight: 0 }}>
+                                            {getFrenchNoteName(note.pitch, keySignature).match(/-?\d+$/)?.[0]}
+                                        </sub>
+                                    )}
+                                </React.Fragment>
+                            ))}
+                        </span>
                     ))}
+                    {row.repetitions > 1 && (
+                        <strong style={{ color: `var(--hand-${hand})`, fontSize: isMobile ? 10 : 11 }}>×{row.repetitions}</strong>
+                    )}
                 </div>
             ))}
         </div>
     );
 }
 
-// Renders the resolved per-hand role badge (arpège / ostinato / pédale),
-// or null when the hand has no special role (fallback handled by caller).
-function HandRoleBadge({ role, hand }) {
-    if (!role) return null;
-    // Unified concept (user decision): every badged figure repeats across
-    // ≥2 measures, so it IS an ostinato — "arpège" survives in the tooltip.
-    if (role.kind === 'arpeggio') {
-        return (
-            <OstinatoBadge
-                ostInfo={{
-                    kind: 'chord',
-                    label: role.badge.bareLabel ?? role.badge.label,
-                    reps: role.badge.reps || 1,
-                    altered: role.badge.altered,
-                    alteredNoteName: role.badge.alteredNoteName,
-                }}
-                hand={hand}
-            />
-        );
+// One hand on a measure card. Without Détails, chords (struck or broken),
+// ostinatos and pedals are named by a badge and only the other notes are
+// written. With Détails, every note is written below the badges.
+function HandNotes({ measure, hand, showDetails, ...names }) {
+    const role = measure[`${hand}Role`];
+    const summary = measure[`${hand}Summary`];
+    const isNamed = summary.length > 0 && summary.every(item => item.kind === 'chord');
+    const parts = !isNamed && role ? [{ kind: 'role' }]
+        : showDetails ? summary.filter(item => item.kind === 'chord')
+            : summary;
+    // Neighbouring badges share a line.
+    const lines = [];
+    for (const part of parts) {
+        if (part.kind === 'chord' && lines.at(-1)?.[0].kind === 'chord') lines.at(-1).push(part);
+        else lines.push([part]);
     }
-    if (role.kind === 'ostinato') {
-        return (
-            <OstinatoBadge
-                ostInfo={{
-                    kind: 'motif',
-                    motifLabels: role.ostinato.motifLabels,
-                    repetitions: role.ostinato.repetitions,
-                }}
-                hand={hand}
-            />
-        );
-    }
-    if (role.kind === 'pedal') return <PedalBadge pedal={role.pedal} hand={hand} />;
-    return null;
+    return (
+        <div style={{ marginBottom: 5, minHeight: 18, display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {lines.map((line, li) => line[0].kind === 'notes' ? (
+                <NoteRows key={li} rows={line[0].rows} hand={hand} {...names} />
+            ) : (
+                <div key={li} style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
+                    {line.map((part, pi) => part.kind === 'role'
+                        ? <HandRoleBadge key={pi} role={role} hand={hand} />
+                        : <ChordBadge key={pi} label={part.label} repetitions={part.repetitions} hand={hand} />)}
+                </div>
+            ))}
+            {showDetails && <NoteRows rows={measure[`${hand}Rows`]} hand={hand} {...names} />}
+        </div>
+    );
 }
 
-// ── ArpeggioNotePills ────────────────────────────────────────────────────────
-// The small, neutral outlined chips listed BELOW the arpeggio badge. They
-// spell out the left-hand note sequence in played order. They are deliberately
-// NOT hand-colored — they sit under an already-colored badge. When the exact
-// motif repeats (motifInfo.exactCycle && repetitions > 1) we show only ONE
-// cycle's notes (the ×N on the badge already says it repeats); otherwise we
-// show the full sequence, capped with an ellipsis pill.
-
-const ARP_PILL_CAP = 12;
-
-function ArpeggioNotePills({ measure, displayNoteName, keySignature }) {
-    const groups = measure.chordGroups || [];
-    const motif = measure.motifInfo;
-
-    let visibleCount = groups.length;
-    if (motif?.exactCycle && motif.repetitions > 1 && motif.notesPerCycle) {
-        visibleCount = motif.notesPerCycle;
+function HandRoleBadge({ role, hand }) {
+    if (role.kind === 'arpeggio') {
+        return <ChordBadge label={role.badge.bareLabel} repetitions={role.badge.reps} hand={hand} />;
     }
-
-    const truncated = visibleCount > ARP_PILL_CAP;
-    const shown = groups.slice(0, Math.min(visibleCount, ARP_PILL_CAP));
-
-    if (shown.length === 0) return null;
-
+    if (role.kind === 'ostinato') {
+        const { motifLabels, repetitions } = role.ostinato;
+        const motif = motifLabels.join('·');
+        return (
+            <RoleBadge glyph={<OstinatoGlyph />} label={motif} title={`Ostinato ${motif}, joué ${repetitions} fois`}
+                repetitions={repetitions} hand={hand} />
+        );
+    }
+    const { label, octave } = role.pedal;
     return (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6, minHeight: 18 }}>
-            {shown.map((g, i) => (
-                <span key={`arp${i}`} style={{
-                    fontSize: 10, fontWeight: 600,
-                    padding: '2px 6px',
-                    borderRadius: 5,
-                    background: 'transparent',
-                    color: 'var(--text-primary)',
-                    border: '1px solid var(--border-strong)',
-                    whiteSpace: 'nowrap',
-                }}>
-                    {displayNoteName(g.notes[0].pitch, keySignature)}
-                </span>
-            ))}
-            {truncated && (
-                <span style={{
-                    fontSize: 10, fontWeight: 600,
-                    padding: '2px 6px',
-                    borderRadius: 5,
-                    color: 'var(--text-tertiary)',
-                    border: '1px solid var(--border-strong)',
-                }}>…</span>
-            )}
-        </div>
+        <RoleBadge glyph={<PedalGlyph />} label={octave ? `${label} · 8va` : label}
+            title={`Pédale ${label}${octave ? ' à l’octave' : ''}, note tenue ou répétée`} hand={hand} />
     );
 }
 
@@ -286,7 +238,7 @@ function ArpeggioNotePills({ measure, displayNoteName, keySignature }) {
 
 const MeasureCard = React.memo(function MeasureCard({
     measure, keySignature, isHighlighted, onToggleHighlight, onPlay,
-    showDetails, displayNoteName,
+    showDetails, showOctaves, displayNoteName,
     isMobile,
     isCurrent = false, isPlaying = false,
     // Real measure duration in seconds. Drives the beat-fill animation so
@@ -294,9 +246,6 @@ const MeasureCard = React.memo(function MeasureCard({
     // measure, end of fill = end of measure). Falls back to 1.6s.
     measureDurationSec = 1.6,
 }) {
-    // Pre-sorted melody (stable reference from getMeasuresFromPhrase)
-    const sortedMelody = measure.sortedMelody;
-
     // Highlighted == manually starred (border accent), current == playback target
     const accentBorder = isCurrent || isHighlighted;
 
@@ -325,23 +274,11 @@ const MeasureCard = React.memo(function MeasureCard({
     // the left edge of its rhythm strip.
     const measureStartUnits = measure.measureStartUnits
         ?? ((measure.number - 1) * unitsPerMeasure);
-    const rightTimes = sortedMelody.map(n => Math.max(0, Math.min(1,
-        ((n.startTime ?? 0) - measureStartUnits) / unitsPerMeasure
-    )));
-    const leftTimes = (measure.chordGroups || []).map(g => {
-        const t = g.notes?.[0]?.startTime ?? 0;
-        return Math.max(0, Math.min(1, (t - measureStartUnits) / unitsPerMeasure));
-    });
-
-    // Pitch labels in playback order — keep duplicates so a run like
-    // "la si do la" shows all four notes, not three.
-    const rightLabels = sortedMelody
-        .slice(0, isMobile ? 8 : 12)
-        .map(n => displayNoteName(n.pitch, keySignature));
-    const leftLabels = [...(measure.chords || [])]
-        .sort((a, b) => a.startTime - b.startTime)
-        .slice(0, isMobile ? 8 : 12)
-        .map(n => displayNoteName(n.pitch, keySignature));
+    const onsetPositions = (groups) => (groups || []).map(g =>
+        Math.max(0, Math.min(1, (g.startTime - measureStartUnits) / unitsPerMeasure)));
+    const rightTimes = onsetPositions(measure.melodyGroups);
+    const leftTimes = onsetPositions(measure.chordGroups);
+    const names = { showDetails, displayNoteName, keySignature, showOctaves, isMobile };
 
     return (
         <div
@@ -396,139 +333,8 @@ const MeasureCard = React.memo(function MeasureCard({
                 </button>
             </div>
 
-            {/* Right hand.
-                Détails OFF + a role (arpège/ostinato/pédale) → role badge only.
-                Détails ON  + a role → badge on top, then grouped note rows.
-                Otherwise → melody pills (a real melody IS the lesson). */}
-            {measure.rightSegments?.some(segment => segment.repetitions > 1) ? (
-                <RepeatedMotifRows segments={measure.rightSegments} hand="right" displayNoteName={displayNoteName} keySignature={keySignature} />
-            ) : (!showDetails && measure.rightRole) ? (
-                <div style={{ marginBottom: 5, minHeight: 18, display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
-                    <HandRoleBadge role={measure.rightRole} hand="right" />
-                </div>
-            ) : (showDetails && measure.rightRole && measure.rightOstinato && rightLabels.length > 0) ? (
-                <div style={{ marginBottom: 5 }}>
-                    <div style={{ marginBottom: 4, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                        <HandRoleBadge role={measure.rightRole} hand="right" />
-                    </div>
-                    <MotifRows
-                        labels={rightLabels}
-                        motifLen={measure.rightOstinato.motifPcs.length}
-                        hand="right"
-                        isMobile={isMobile}
-                    />
-                </div>
-            ) : (showDetails && measure.rightOstinato && rightLabels.length > 0) ? (
-                <div style={{ marginBottom: 5 }}>
-                    <MotifRows
-                        labels={rightLabels}
-                        motifLen={measure.rightOstinato.motifPcs.length}
-                        hand="right"
-                        isMobile={isMobile}
-                    />
-                </div>
-            ) : rightLabels.length > 0 ? (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: isMobile ? 2 : 3, marginBottom: 5, minHeight: 18 }}>
-                    {rightLabels.map((n, i) => (
-                        <span key={`r${i}`} style={{
-                            fontSize: isMobile ? 8.5 : 9.5, fontWeight: 600,
-                            padding: isMobile ? '1px 4px' : '2px 5px',
-                            borderRadius: 4,
-                            background: 'var(--hand-right-dim)',
-                            color: 'var(--hand-right)',
-                            border: '1px solid var(--hand-right-border)',
-                        }}>{n}</span>
-                    ))}
-                </div>
-            ) : <div style={{ marginBottom: 5, minHeight: 18 }} />}
-
-            {/* Left hand.
-                Détails OFF + a role (arpège/ostinato/pédale) → role badge only.
-                Détails OFF + no role + notes → up to 4 note pills + "…".
-                Détails ON  + a role → badge on top, then grouped note rows.
-                Détails ON  + no role → full raw note pills. */}
-            {measure.leftSegments?.some(segment => segment.repetitions > 1) ? (
-                <RepeatedMotifRows segments={measure.leftSegments} hand="left" displayNoteName={displayNoteName} keySignature={keySignature} />
-            ) : !showDetails ? (
-                measure.leftRole ? (
-                    <div style={{ minHeight: 18, display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
-                        <HandRoleBadge role={measure.leftRole} hand="left" />
-                    </div>
-                ) : leftLabels.length > 0 ? (
-                    <div style={{ minHeight: 18, display: 'flex', flexWrap: 'wrap', gap: 3, alignItems: 'center' }}>
-                        {leftLabels.slice(0, 4).map((n, i) => (
-                            <span key={`lf${i}`} style={{
-                                fontSize: 9.5, fontWeight: 600,
-                                padding: '2px 5px',
-                                borderRadius: 4,
-                                background: 'var(--hand-left-dim)',
-                                color: 'var(--hand-left)',
-                                border: '1px solid var(--hand-left-border)',
-                            }}>{n}</span>
-                        ))}
-                        {leftLabels.length > 4 && (
-                            <span style={{
-                                fontSize: 9.5, fontWeight: 600,
-                                padding: '2px 5px',
-                                borderRadius: 4,
-                                color: 'var(--text-tertiary)',
-                                border: '1px solid var(--hand-left-border)',
-                            }}>…</span>
-                        )}
-                    </div>
-                ) : <div style={{ minHeight: 18 }} />
-            ) : (measure.leftRole && measure.leftOstinato && leftLabels.length > 0) ? (
-                <div>
-                    <div style={{ marginBottom: 4, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                        <HandRoleBadge role={measure.leftRole} hand="left" />
-                    </div>
-                    <MotifRows
-                        labels={leftLabels}
-                        motifLen={measure.leftOstinato.motifPcs.length}
-                        hand="left"
-                        isMobile={isMobile}
-                    />
-                </div>
-            ) : (measure.leftRole && measure.arpeggioBadge && measure.motifInfo?.notesPerCycle && leftLabels.length > 0) ? (
-                <div>
-                    <div style={{ marginBottom: 4, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                        <HandRoleBadge role={measure.leftRole} hand="left" />
-                    </div>
-                    <MotifRows
-                        labels={leftLabels}
-                        motifLen={measure.motifInfo.notesPerCycle}
-                        hand="left"
-                        isMobile={isMobile}
-                    />
-                </div>
-            ) : (measure.leftOstinato && leftLabels.length > 0) ? (
-                <MotifRows
-                    labels={leftLabels}
-                    motifLen={measure.leftOstinato.motifPcs.length}
-                    hand="left"
-                    isMobile={isMobile}
-                />
-            ) : (measure.arpeggioBadge && measure.motifInfo?.notesPerCycle && leftLabels.length > 0) ? (
-                <MotifRows
-                    labels={leftLabels}
-                    motifLen={measure.motifInfo.notesPerCycle}
-                    hand="left"
-                    isMobile={isMobile}
-                />
-            ) : leftLabels.length > 0 ? (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: isMobile ? 2 : 3, minHeight: 18 }}>
-                    {leftLabels.map((n, i) => (
-                        <span key={`l${i}`} style={{
-                            fontSize: isMobile ? 8.5 : 9.5, fontWeight: 600,
-                            padding: isMobile ? '1px 4px' : '2px 5px',
-                            borderRadius: 4,
-                            background: 'var(--hand-left-dim)',
-                            color: 'var(--hand-left)',
-                            border: '1px solid var(--hand-left-border)',
-                        }}>{n}</span>
-                    ))}
-                </div>
-            ) : <div style={{ minHeight: 18 }} />}
+            <HandNotes measure={measure} hand="right" {...names} />
+            <HandNotes measure={measure} hand="left" {...names} />
 
             {/* Beat timeline with rhythm dots */}
             <div style={{ marginTop: 10, height: 14, position: 'relative' }}>
@@ -605,7 +411,8 @@ function SmallToggleBtn({ label, active, onClick }) {
 
 // ── Main component ────────────────────────────────────────────────────────────
 
-export function LiveLearning({ song, onToggleHighlight }) {
+export function LiveLearning({ song: storedSong, onToggleHighlight }) {
+    const song = useMemo(() => withChromaticSpelling(storedSong), [storedSong]);
     const { isMobile } = useDeviceContext();
     const [showDetails, setShowDetails] = useState(false);
     const [showOctaves, setShowOctaves] = useState(false);
@@ -623,6 +430,9 @@ export function LiveLearning({ song, onToggleHighlight }) {
     const measureRefs = useRef({});
     const playbackIntervalRef = useRef(null);
     const playingMeasureRef = useRef(-1);
+    // Read through a ref so that play/pause does not re-render every card.
+    const isPlayingRef = useRef(false);
+    useEffect(() => { isPlayingRef.current = isPlaying; }, [isPlaying]);
 
 
     // Reset BPM when song changes — intentional sync from prop, not a cascade
@@ -706,7 +516,7 @@ export function LiveLearning({ song, onToggleHighlight }) {
         await audioEngine.initialize();
 
         // Stop any full-song playback that may be running
-        if (isPlaying) {
+        if (isPlayingRef.current) {
             audioEngine.stop();
             audioEngine.stopMetronome();
             if (playbackIntervalRef.current) clearInterval(playbackIntervalRef.current);
@@ -744,7 +554,7 @@ export function LiveLearning({ song, onToggleHighlight }) {
             setPlayingMeasure(-1);
             setIsPlaying(false);
         }, measureDurationMs);
-    }, [currentBPM, isPlaying]);
+    }, [currentBPM]);
 
     const startPlaybackTracking = useCallback((startMeasure, endMeasure) => {
         // Clear any existing interval
@@ -908,9 +718,7 @@ export function LiveLearning({ song, onToggleHighlight }) {
     }, [isPlaying, playingMeasure]);
 
     const displayNoteName = useCallback((pitch, keySignature) => {
-        const fullName = getFrenchNoteName(pitch, keySignature);
-        if (showOctaves) return fullName;
-        return fullName.slice(0, -1);
+        return getFrenchNoteName(pitch, keySignature, showOctaves);
     }, [showOctaves]);
 
 
@@ -1106,6 +914,7 @@ export function LiveLearning({ song, onToggleHighlight }) {
                                                     onToggleHighlight={onToggleHighlight}
                                                     onPlay={handlePlayMeasure}
                                                     showDetails={showDetails}
+                                                    showOctaves={showOctaves}
                                                     displayNoteName={displayNoteName}
                                                     isMobile={isMobile}
                                                 />

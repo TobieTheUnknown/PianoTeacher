@@ -455,9 +455,12 @@ export function identifyChordWithTolerance(pitches, keySignature, { allowIncompl
     // 4-tone template's pitch classes, no foreign tone. Roots are tried
     // bass-first so the most grounded reading wins.
     const rootsToTry = [pitches[0] % 12, ...pitchClasses.filter(pc => pc !== pitches[0] % 12)];
+    // Added-tone chords come last: {La, Sib, Ré} is a Sib Maj7 without its
+    // fifth before it is a Maj7add11 without its fourth.
+    const complete = CHORD_TEMPLATES.filter(t => t.intervals.length === 4);
+    const byLikelihood = [...complete.filter(t => !/add|sus/.test(t.quality)), ...complete.filter(t => /add|sus/.test(t.quality))];
     for (const root of rootsToTry) {
-        for (const template of CHORD_TEMPLATES) {
-            if (template.intervals.length !== 4) continue;
+        for (const template of byLikelihood) {
             const allowed = new Set(template.intervals);
             const intervals = pitchClasses.map(pc => (pc - root + 12) % 12);
             if (pitchClasses.length === 3 && intervals.every(iv => allowed.has(iv))) {
@@ -591,7 +594,7 @@ export function qualifyOstinatoMeasure(chordGroups, keySignature) {
 /**
  * Measure-level PÉDALE qualifier.
  *
- * The hand has ≤2 distinct pitch classes AND its notes are either HELD
+ * The hand plays ONE pitch class (octaves allowed) AND its notes are either HELD
  * (duration ≥ half the measure) or simply repeated on the same pitch(es).
  * Returns the held/repeated note label, plus an "octave" flag (8va)
  * when two simultaneous pitches sit exactly an octave apart.
@@ -628,7 +631,8 @@ export function qualifyPedalMeasure(chordGroups, unitsPerMeasure, keySignature) 
     }
 
     const pcs = [...new Set(allPitches.map(p => p % 12))];
-    if (pcs.length > 2) return null;
+    // Anything more is a chord or a melody whose notes must stay visible.
+    if (pcs.length > 1) return null;
 
     // Held (long duration) OR simply repeated on the same pitch(es).
     const held = maxDuration >= span / 2;

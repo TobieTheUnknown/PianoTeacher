@@ -22,7 +22,14 @@ export function splitStaffRests(rests, timeSignature = { numerator: 4, denominat
             const available = Math.min(end, nextPulse) - cursor;
             const value = values.find(value => value <= available + EPSILON);
             const duration = value ?? available;
-            out.push({ startTime: cursor, duration, fullMeasure: false, notatable: value != null });
+            const last = out.at(-1);
+            // Two quarter rests filling half of a 4/4 bar are written as one.
+            if (denominator === 4 && timeSignature.numerator === 4 && duration === 1 && last?.duration === 1
+                && Math.abs(last.startTime + 1 - cursor) < EPSILON && Math.abs((last.startTime - measureStart) % 2) < EPSILON) {
+                last.duration = 2;
+            } else {
+                out.push({ startTime: cursor, duration, fullMeasure: false, notatable: value != null });
+            }
             cursor += duration;
         }
         return out;
