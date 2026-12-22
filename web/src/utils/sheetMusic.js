@@ -12,62 +12,20 @@ import { pulseLength, quarterNotesPerMeasure } from './timing.js';
 import { getMidiNumber, getEnharmonicNote, getNoteNameFromMidi, normalizeKeySignature } from '../models/song.js';
 import { toWrittenNotes } from './noteTiming.js';
 
-// ─── Color palette (fallbacks — live values come from CSS vars at runtime) ───
-//
-// The canvas can't read CSS custom properties directly, so the React layer
-// resolves the theme tokens (see resolveSheetTheme) and passes them into
-// renderMeasure() via opts.theme. These constants are only fallbacks used when
-// no theme is supplied (e.g. in tests).
+// ─── Ink ─────────────────────────────────────────────────────────────────────
 
-export const COLOR_MELODY = '#22D3EE';      // --hand-right (right hand / treble)
-export const COLOR_CHORDS = '#EC4899';      // --hand-left  (left hand / bass)
-export const COLOR_PLAYING = '#3b82f6';     // --accent — currently playing
-export const COLOR_STAFF_LINE = 'rgba(255, 255, 255, 0.14)';
-export const COLOR_LEDGER = 'rgba(255, 255, 255, 0.45)';
-export const COLOR_CLEF = 'rgba(255, 255, 255, 0.42)';
-export const COLOR_KEYSIG = 'rgba(255, 255, 255, 0.66)';
-export const COLOR_BRACKET = 'rgba(255, 255, 255, 0.30)';
-export const COLOR_BAR = 'rgba(255, 255, 255, 0.22)';
-export const COLOR_MEASURE_NUM = '#64748B';
-
-const DEFAULT_SHEET_THEME = {
-    melody: COLOR_MELODY,
-    chords: COLOR_CHORDS,
-    accent: COLOR_PLAYING,
-    staffLine: COLOR_STAFF_LINE,
-    ledger: COLOR_LEDGER,
-    clef: COLOR_CLEF,
-    keySig: COLOR_KEYSIG,
-    bracket: COLOR_BRACKET,
-    bar: COLOR_BAR,
-    measureNum: COLOR_MEASURE_NUM,
+// The page is always light paper: the score is printed in black, whatever the
+// theme and the hand colours.
+const SHEET_INK = {
+    note: '#111318',
+    staffLine: 'rgba(32, 36, 43, 0.38)',
+    ledger: 'rgba(32, 36, 43, 0.62)',
+    clef: '#24272d',
+    keySig: '#343941',
+    bracket: 'rgba(32, 36, 43, 0.58)',
+    bar: 'rgba(32, 36, 43, 0.48)',
+    measureNum: '#6d655b',
 };
-
-/**
- * Read the live theme tokens from the DOM so the canvas renderer follows the
- * theme editor (accent / hand-color presets). Falls back to the static palette
- * when no document is available. Call from React and memoise on the theme key.
- */
-export function resolveSheetTheme(rootEl) {
-    if (typeof window === 'undefined' || !rootEl) return DEFAULT_SHEET_THEME;
-    const cs = getComputedStyle(rootEl);
-    const v = (name, fallback) => {
-        const raw = cs.getPropertyValue(name);
-        return raw && raw.trim() ? raw.trim() : fallback;
-    };
-    return {
-        melody: v('--hand-right', COLOR_MELODY),
-        chords: v('--hand-left', COLOR_CHORDS),
-        accent: v('--accent', COLOR_PLAYING),
-        staffLine: v('--sheet-staff-line', COLOR_STAFF_LINE),
-        ledger: v('--sheet-ledger', COLOR_LEDGER),
-        clef: v('--text-secondary', COLOR_CLEF),
-        keySig: v('--text-secondary', COLOR_KEYSIG),
-        bracket: v('--border-strong', COLOR_BRACKET),
-        bar: v('--border-strong', COLOR_BAR),
-        measureNum: v('--text-tertiary', COLOR_MEASURE_NUM),
-    };
-}
 
 // ─── Duration → engraving classification ─────────────────────────────────────
 
@@ -871,9 +829,8 @@ export function renderMeasure(ctx, opts) {
         beatsPerMeasure = 4, keySig = null, timeSignature = null,
         showClefs = false, showTimeSig = false, headerWidth = 0, nextClefs = [null, null],
         upperOctaveShift = 0, lowerOctaveShift = 0,
-        theme = DEFAULT_SHEET_THEME, showStems = true, finalBar = false, previous = null, next = null,
+        theme: T = SHEET_INK, showStems = true, finalBar = false, previous = null, next = null,
     } = opts;
-    const T = theme || DEFAULT_SHEET_THEME;
     const { lineSpacing, upperY, lowerY } = layout;
     const bottomY = lowerY + 4 * lineSpacing;
     const area = computeNoteArea({ width, lineSpacing, plan, headerWidth, clefChange: nextClefs.some(Boolean), beatsPerMeasure });
@@ -939,7 +896,7 @@ export function renderMeasure(ctx, opts) {
         drawStaffMusic(ctx, plan[si], {
             staffY, lineSpacing, area, width, beatsPerMeasure, theme: T, showStems, next,
             previous: previous && { ...previous, staff: previous.plan[si] },
-            color: si === 0 ? T.melody : T.chords,
+            color: T.note,
         });
     });
 
