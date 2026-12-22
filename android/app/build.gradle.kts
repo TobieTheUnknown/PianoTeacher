@@ -16,8 +16,8 @@ android {
         applicationId = "com.tobietheunknown.pianoteacher"
         minSdk = 29
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.0.0"
+        versionCode = 50000
+        versionName = "5.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
