@@ -2,6 +2,8 @@ import React, { useState, useRef, useEffect, useMemo, lazy, Suspense } from 'rea
 // createPortal removed - not used
 import { getPianoRollKeys, getFrenchNoteName, getMidiNumber } from '../models/song';
 import { audioEngine } from '../services/AudioEngine';
+import { handForNewNote } from '../utils/handSeparators.js';
+import { HandLineButton, HandLineChips, HandLines } from './editor/HandLines';
 import { usePlaybackPosition } from '../hooks/usePlaybackPosition';
 import themeService from '../services/ThemeService';
 
@@ -11,7 +13,7 @@ const PianoRollEditor = lazy(() => import('./editor/PianoRollEditor').then(modul
 const CELL_WIDTH = 40; // px per beat
 const CELL_HEIGHT = 24; // px per note
 
-export function PianoRoll({ phrase, keySignature, tempo = 120, timeSignature = { numerator: 4, denominator: 4 }, onAddNote, onRemoveNote, onUpdateNote, onUpdatePhraseLength, isCurrentlyPlaying = false, readOnly = false }) {
+export function PianoRoll({ phrase, keySignature, tempo = 120, timeSignature = { numerator: 4, denominator: 4 }, onAddNote, onRemoveNote, onUpdateNote, onUpdateHandSeparators, onUpdatePhraseLength, isCurrentlyPlaying = false, readOnly = false }) {
     // Compute key range dynamically so notes outside the default octave 1-5 range are always visible
     const keys = useMemo(() => {
         const allPitches = [
@@ -85,6 +87,8 @@ export function PianoRoll({ phrase, keySignature, tempo = 120, timeSignature = {
 
     // Fullscreen and zoom
     const [isFullscreen, setIsFullscreen] = useState(false);
+    const [isPlacingLine, setIsPlacingLine] = useState(false);
+    const changeLines = (separators) => onUpdateHandSeparators(phrase.id, separators);
     const [zoom, setZoom] = useState(0.5); // 0.5 = 50% (default), 1 = 100%, 1.5 = 150%, etc.
 
     // Hand colors from service with reactive updates
@@ -173,9 +177,7 @@ export function PianoRoll({ phrase, keySignature, tempo = 120, timeSignature = {
         if (existingNote) {
             onRemoveNote(phrase.id, trackName, existingNote.id);
         } else {
-            // Assign to melody or chords based on pitch (C4/60 is the dividing line)
-            // pitch is now a MIDI number
-            const autoTrack = pitch >= 60 ? 'melody' : 'chords';
+            const autoTrack = handForNewNote(phrase, beatIndex, pitch, beatsPerMeasure);
             onAddNote(phrase.id, autoTrack, pitch, beatIndex, 1); // Default duration 1 beat
             audioEngine.playNote(pitch);
         }
@@ -384,6 +386,10 @@ export function PianoRoll({ phrase, keySignature, tempo = 120, timeSignature = {
                     </button>
                 </div>
 
+                {canEditNotes && onUpdateHandSeparators && (
+                    <HandLineButton active={isPlacingLine} onToggle={() => setIsPlacingLine(v => !v)} />
+                )}
+
                 {/* Fullscreen Toggle - only show when not in fullscreen */}
                 {!isFullscreen && canEditNotes && (
                     <button
@@ -404,6 +410,8 @@ export function PianoRoll({ phrase, keySignature, tempo = 120, timeSignature = {
                     </button>
                 )}
             </div>
+
+            {isPlacingLine && <HandLineChips phrase={phrase} keySignature={keySignature} onChange={changeLines} />}
 
             <div className="piano-roll" style={{
                 display: 'flex',
@@ -679,6 +687,15 @@ export function PianoRoll({ phrase, keySignature, tempo = 120, timeSignature = {
                                         />
                                     ))
                                 ))}
+
+                                <HandLines
+                                    phrase={phrase}
+                                    keys={keys}
+                                    cellHeight={cellHeight}
+                                    measureWidth={beatsPerMeasure * cellWidth}
+                                    placing={isPlacingLine}
+                                    onChange={changeLines}
+                                />
 
                                 {/* Playback head - animated via ref, no re-renders */}
                                 <div

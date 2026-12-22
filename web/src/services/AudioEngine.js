@@ -312,7 +312,6 @@ export class AudioEngine {
         const startBeat = Number.isFinite(startPositionBeats)
             ? Math.max(0, Math.min(startPositionBeats, phraseLengthBeats))
             : 0;
-        const startSeconds = startBeat * quarterDuration;
 
         if (stopAtEnd && startBeat >= phraseLengthBeats) {
             this.stop({ notify: true });
@@ -362,16 +361,14 @@ export class AudioEngine {
         this._tone.Transport.start();
         this.isPlaying = true;
 
-        if (stopAtEnd) {
-            const phraseDurationSeconds = (phraseLengthBeats * 60) / tempo;
-            const remainingSeconds = phraseDurationSeconds - startSeconds + prerollSec;
+        this._prerollBeats = prerollBeats;
+        this._endBeat = stopAtEnd ? phraseLengthBeats - startBeat : null;
+        if (stopAtEnd) this._scheduleEnd(this._endBeat + prerollBeats, tempo);
+    }
 
-            if (remainingSeconds > 0) {
-                this.stopTimeout = setTimeout(() => {
-                    this.stop({ notify: true });
-                }, remainingSeconds * 1000);
-            }
-        }
+    _scheduleEnd(remainingBeats, tempo) {
+        clearTimeout(this.stopTimeout);
+        this.stopTimeout = setTimeout(() => this.stop({ notify: true }), Math.max(0, remainingBeats) * 60000 / tempo);
     }
 
     /**
@@ -380,6 +377,7 @@ export class AudioEngine {
      */
     playNotes(notes, tempo = 120, origin = null) {
         this.stop();
+        this._endBeat = null;
         if (!this._tone || !this.samplerLoaded || !this.sampler) return;
         if (this._tone.context.state !== 'running') this._tone.context.resume();
         this._tone.Transport.seconds = 0;
@@ -473,6 +471,15 @@ export class AudioEngine {
     setTempo(bpm) {
         if (!this._tone) return;
         this._tone.Transport.bpm.value = bpm;
+        // The end moves with the tempo.
+        if (this.stopTimeout && this._endBeat != null) this._scheduleEnd(this._endBeat - this.getMusicBeats(), bpm);
+    }
+
+    /** Beats played since the start of playPhrase, whatever the tempo changes; negative during the preroll. */
+    getMusicBeats() {
+        if (!this._tone) return 0;
+        const { ticks, PPQ } = this._tone.Transport;
+        return ticks / PPQ - (this._prerollBeats || 0);
     }
 
     getTransportSeconds() {

@@ -1,4 +1,5 @@
 import { quarterNotesPerMeasure } from '../utils/timing.js';
+import { applyHandSeparators } from '../utils/handSeparators.js';
 import { getMidiNumber, normalizeKeySignature } from '../models/song.js';
 import * as MidiModule from '@tonejs/midi';
 import * as MidiFileModule from 'midi-file';
@@ -55,6 +56,10 @@ const migrateSong = (song) => {
             }));
         }
 
+        // Older songs only stored the lines, without moving the notes.
+        if (newPhrase.handSeparators?.length && !newPhrase.handSeparatorsApplied) {
+            return applyHandSeparators({ ...newPhrase, handSeparators: [] }, newPhrase.handSeparators, quarterNotesPerMeasure(migratedSong.timeSignature));
+        }
         return newPhrase;
     });
 
@@ -170,6 +175,9 @@ export const StorageService = {
             return false;
         }
     },
+
+    /** Bring a song from a file to the current format. */
+    normalizeSong: migrateSong,
 
     loadSong: (id) => {
         const songs = readSongs();

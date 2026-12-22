@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { createPortal } from 'react-dom';
 import { getPianoRollKeys, getFrenchNoteName, getMidiNumber } from '../../models/song';
 import { audioEngine } from '../../services/AudioEngine';
+import { handForNewNote } from '../../utils/handSeparators.js';
 import { useNoteSelection, useNoteClipboard } from '../../hooks/useNoteSelection';
 import { useScaleContext } from '../../hooks/useScaleContext';
 import { usePlaybackPosition } from '../../hooks/usePlaybackPosition';
@@ -382,13 +383,13 @@ export function PianoRollEditor({
             onRemoveNote(existingNote.phraseId, existingNote.trackName, existingNote.id);
         } else {
             saveStateToHistory();
-            const autoTrack = pitch >= 60 ? 'melody' : 'chords';
+            const autoTrack = handForNewNote(phraseInfo.phrase, snappedLocalBeat, pitch, beatsPerMeasure);
             onAddNote(phraseInfo.phrase.id, autoTrack, pitch, snappedLocalBeat, gridSize);
             audioEngine.playNote(pitch);
         }
 
         clearSelection();
-    }, [getPhraseAtBeat, allNotesGlobal, onAddNote, onRemoveNote, snapValue, gridSize, justEndedSelectionRef, saveStateToHistory, clearSelection]);
+    }, [getPhraseAtBeat, allNotesGlobal, onAddNote, onRemoveNote, snapValue, gridSize, beatsPerMeasure, justEndedSelectionRef, saveStateToHistory, clearSelection]);
 
     // Note click handler
     const handleNoteClick = useCallback((note, e) => {
@@ -444,7 +445,7 @@ export function PianoRollEditor({
                 } else {
                     // Cross-phrase move: remove from old phrase, add to new
                     onRemoveNote(note.phraseId, note.trackName, note.id);
-                    const autoTrack = update.pitch >= 60 ? 'melody' : 'chords';
+                    const autoTrack = handForNewNote(phraseInfo.phrase, update.localStartTime, update.pitch, beatsPerMeasure);
                     onAddNote(phraseInfo.phrase.id, autoTrack, update.pitch, update.localStartTime, note.duration);
                 }
             });
@@ -467,11 +468,11 @@ export function PianoRollEditor({
             } else {
                 // Cross-phrase move
                 onRemoveNote(note.phraseId, note.trackName, note.id);
-                const autoTrack = update.pitch >= 60 ? 'melody' : 'chords';
+                const autoTrack = handForNewNote(phraseInfo.phrase, update.localStartTime, update.pitch, beatsPerMeasure);
                 onAddNote(phraseInfo.phrase.id, autoTrack, update.pitch, update.localStartTime, note.duration);
             }
         }
-    }, [allNotesGlobal, getPhraseAtBeat, onUpdateNote, onRemoveNote, onAddNote, saveStateToHistory]);
+    }, [allNotesGlobal, getPhraseAtBeat, onUpdateNote, onRemoveNote, onAddNote, saveStateToHistory, beatsPerMeasure]);
 
     // Selection complete handler
     // Ctrl/Cmd = deselect, Shift = add to selection, nothing = replace

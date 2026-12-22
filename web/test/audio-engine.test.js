@@ -114,3 +114,21 @@ test('seeking at or past the phrase end completes without starting an endless tr
     assert.equal(engine._currentPart, null);
     assert.ok(!log.includes('start'));
 });
+
+test('changing the tempo while playing moves the end of the range', async () => {
+    const { engine, options, tone } = fixture();
+    const ready = engine.preload();
+    await new Promise(resolve => setImmediate(resolve));
+    options().onload(); await ready;
+    tone.context.state = 'running';
+    Object.assign(tone.Transport, { ticks: 0, PPQ: 192 });
+    const delays = [];
+    const realSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = (_, ms) => { delays.push(ms); return 1; };
+    try {
+        engine.playPhrase({ tracks: { melody: [], chords: [] }, length: 2 }, 120, 0, true, null, 4);
+        tone.Transport.ticks = 192 * 2;
+        engine.setTempo(60);
+    } finally { globalThis.setTimeout = realSetTimeout; }
+    assert.deepEqual(delays, [4000, 6000]);
+});

@@ -2,6 +2,7 @@ import { quarterNotesPerMeasure } from './utils/timing.js';
 import { useState, useCallback } from 'react';
 import { createSong, createPhrase, createNoteEvent } from './models/song';
 import { StorageService } from './services/StorageService';
+import { applyHandSeparators, updateNote } from './utils/handSeparators.js';
 import { mergePhrases, splitPhraseAtMeasure } from './utils/phraseEditing.js';
 
 export function useSong() {
@@ -12,7 +13,7 @@ export function useSong() {
     }, []);
 
     const importSong = useCallback((newSong) => {
-        setSong(newSong);
+        setSong(StorageService.normalizeSong(newSong));
     }, []);
 
     const newSong = useCallback(() => {
@@ -107,15 +108,7 @@ export function useSong() {
             ...prev,
             phrases: prev.phrases.map(p => {
                 if (p.id !== phraseId) return p;
-                return {
-                    ...p,
-                    tracks: {
-                        ...p.tracks,
-                        [trackName]: p.tracks[trackName].map(n =>
-                            n.id === noteId ? { ...n, ...updates } : n
-                        )
-                    }
-                };
+                return updateNote(p, trackName, noteId, updates, quarterNotesPerMeasure(prev.timeSignature));
             })
         }));
     }, []);
@@ -139,10 +132,7 @@ export function useSong() {
             ...prev,
             phrases: prev.phrases.map(p => {
                 if (p.id !== phraseId) return p;
-                return {
-                    ...p,
-                    handSeparators: separators
-                };
+                return applyHandSeparators(p, separators, quarterNotesPerMeasure(prev.timeSignature));
             })
         }));
     }, []);
