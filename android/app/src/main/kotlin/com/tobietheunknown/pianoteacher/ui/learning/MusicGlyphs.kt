@@ -53,7 +53,7 @@ internal enum class MusicGlyph(val width: Float, private val outline: String) {
     Digit9(1.74f, "M0.52 0.32C0.35 0.32 0.2 0.46 0.2 0.63C0.2 0.64 0.2 0.66 0.2 0.67C0.24 0.93 0.55 1 0.77 1C1.07 0.99 1.36 0.84 1.5 0.57C1.59 0.4 1.66 0.19 1.66 0V-0.01C1.65 -0.2 1.62 -0.4 1.53 -0.56C1.37 -0.86 1.17 -1 0.84 -1C0.66 -1 0.46 -0.98 0.31 -0.86C0.17 -0.75 0.08 -0.57 0.08 -0.39C0.08 -0.08 0.38 0.19 0.68 0.19C0.81 0.19 0.94 0.14 1.05 0.05C1.06 0.04 1.06 0.04 1.07 0.04C1.1 0.04 1.11 0.08 1.11 0.14C1.1 0.88 0.86 0.9 0.78 0.9C0.7 0.9 0.64 0.88 0.64 0.84C0.64 0.78 0.72 0.74 0.74 0.69C0.76 0.65 0.77 0.61 0.77 0.57C0.77 0.51 0.75 0.45 0.71 0.41C0.68 0.36 0.57 0.32 0.52 0.32ZM0.85 0C0.72 0 0.61 -0.2 0.61 -0.45C0.61 -0.7 0.72 -0.9 0.85 -0.9C0.98 -0.9 1.08 -0.7 1.08 -0.45C1.08 -0.2 0.98 0 0.85 0Z"),
     ;
 
-    val path: Path by lazy(LazyThreadSafetyMode.NONE) { PathParser().parsePathString(outline).toPath() }
+    val path: Path by lazy { PathParser().parsePathString(outline).toPath() }
 
     companion object {
         private val DIGITS = listOf(Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9)

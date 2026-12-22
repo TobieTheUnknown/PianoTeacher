@@ -32,7 +32,7 @@ Piano Teacher découpe vos morceaux MIDI en **phrases et mesures**, les analyse,
 | **Partition** | Gravure lisible : armure, chiffrage de mesure, ligatures des croches/doubles, altérations enharmoniques justes selon la tonalité (Mib, pas Ré#, en Do mineur) |
 | **LivePlay** | Notes tombantes synchronisées à l'horloge audio, latence son/image calibrable, clavier MIDI branché en USB |
 
-Et autour : un **éditeur** piano-roll, une **bibliothèque** (import MIDI), un **éditeur de thèmes** complet, un métronome, des boucles de travail.
+Et autour : un **export PDF** de la partition (A4, noir, prêt à imprimer), un **éditeur** piano-roll, une **bibliothèque** (import MIDI), un **éditeur de thèmes** complet, un métronome, des boucles de travail.
 
 <p align="center">
   <img src="landing/assets/shot-partition.png" width="49%" alt="Partition" />
@@ -61,6 +61,7 @@ PianoTeacher/
 
 - **Design tokens** : `web/src/styles/tokens.css` est la source de vérité ; `android/.../ui/theme/Theme.kt` la reflète.
 - **Moteur de rendu partition** : les durées jouées sont d'abord ramenées à des durées écrites (`NoteTiming.kt`), puis `Engraving.kt` calcule hampes, ligatures, silences et retours à la ligne sans dépendre de l'écran ; `SheetMusicCanvas.kt` ne fait que dessiner. Le web suit le même découpage (`noteTiming.js`, `engraving.js`, `sheetMusic.js`). Glyphes : police Bravura (licence OFL).
+- **Export PDF** : les mêmes fonctions dessinent l'écran et le PDF, en vectoriel et sans bibliothèque ajoutée (`ScorePdf.kt` avec le `PdfDocument` d'Android ; `scorePdf.js` et `pdfCanvas.js` sur le web).
 - **Synchro** : tout le timing LivePlay est ancré sur l'horloge audio (`Tone.now()`), avec un offset audio/visuel calibrable par un assistant de taps dans les Réglages.
 - **Données** : chaque application conserve actuellement sa propre bibliothèque locale ; il n'y a pas encore de synchronisation entre Web, desktop et Android.
 

@@ -16,9 +16,10 @@ import {
     BASS_CLEF,
     toKotlinKeySig,
 } from '../utils/sheetMusic';
-import { chooseClefs, layoutSystem, planMeasure } from '../utils/engraving.js';
+import { buildSystem, chooseClefs, planMeasure, readableWidth } from '../utils/engraving.js';
 import { PlaybackDock } from './PlaybackDock';
 import { audioEngine } from '../services/AudioEngine';
+import { safeFileName, StorageService } from '../services/StorageService';
 import styles from './SheetMusicLearning.module.css';
 
 /**
@@ -413,11 +414,7 @@ export function SheetMusicLearning({ song: storedSong, isMobile = false }) {
         try { localStorage.setItem(PER_LINE_KEY, String(count)); } catch { /* ignore */ }
     };
     // Staff spaces that the busiest measure needs to stay readable.
-    const measureSpaces = useMemo(() => {
-        const busiest = Math.max(1, ...engraved.map(({ plan }) =>
-            Math.max(...plan.map((staff) => new Set(staff.chords.map((c) => c.start)).size))));
-        return busiest * 1.45 + 2;
-    }, [engraved]);
+    const measureSpaces = useMemo(() => Math.max(1, ...engraved.map(({ plan }) => readableWidth(plan))), [engraved]);
     const normalSpacing = isMobile ? 7.5 : 10;
     // A chosen number of measures shrinks the staves until they fit.
     const lineSpacing = useMemo(() => {
@@ -440,24 +437,27 @@ export function SheetMusicLearning({ song: storedSong, isMobile = false }) {
         return sizes.find((size) => (rowWidth - headerWidth) / size >= needed) ?? 1;
     }, [perLine, measureSpaces, lineSpacing, isMobile, rowWidth, headerWidth]);
 
-    const systems = useMemo(() => {
-        const out = [];
-        for (const [i, end] of splitIntoLines(engraved.length, systemSize)) {
-            const items = engraved.slice(i, end);
-            out.push({
-                layout: layoutSystem(items.map((item) => item.plan), { lineSpacing }),
-                items: items.map((item, k) => ({
-                    ...item,
-                    // Announce a clef change at the end of the previous measure.
-                    nextClefs: item.clefs.map((clef, staff) => {
-                        const next = engraved[i + k + 1]?.clefs[staff];
-                        return next && next !== clef ? next : null;
-                    }),
-                })),
+    const systems = useMemo(
+        () => splitIntoLines(engraved.length, systemSize).map(([from, to]) => buildSystem(engraved, from, to, { lineSpacing })),
+        [engraved, systemSize, lineSpacing]
+    );
+
+    const [pdfState, setPdfState] = useState('idle'); // 'idle' | 'writing' | 'failed'
+    const handleExportPdf = async () => {
+        setPdfState('writing');
+        try {
+            const { buildScorePdf } = await import('../utils/scorePdf.js');
+            const pdf = await buildScorePdf({ song, engraved, upperShift, lowerShift, beatsPerMeasure });
+            await StorageService.saveFile(pdf, {
+                filename: `${safeFileName(song.title) || 'Partition'}.pdf`,
+                type: 'application/pdf', label: 'PDF', extensions: ['pdf'],
             });
+            setPdfState('idle');
+        } catch (error) {
+            console.error('PDF export failed:', error);
+            setPdfState('failed');
         }
-        return out;
-    }, [engraved, systemSize, lineSpacing]);
+    };
 
     if (!song || song.phrases?.length === 0 || measures.length === 0) {
         return (
@@ -538,6 +538,17 @@ export function SheetMusicLearning({ song: storedSong, isMobile = false }) {
                             </button>
                         ))}
                     </div>
+
+                    <button
+                        type="button"
+                        onClick={handleExportPdf}
+                        disabled={pdfState === 'writing'}
+                        className={styles.exportPdf}
+                        title="Enregistrer la partition en PDF, prête à imprimer"
+                    >
+                        {pdfState === 'writing' ? 'Export…' : 'Exporter en PDF'}
+                    </button>
+                    {pdfState === 'failed' && <span role="alert" className={styles.exportError}>Le PDF n'a pas pu être enregistré.</span>}
 
                     {/* Détails toggle — shows/hides stems, flags, augmentation dots */}
                     <button

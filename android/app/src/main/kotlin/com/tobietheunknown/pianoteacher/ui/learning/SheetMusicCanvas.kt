@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
@@ -58,7 +59,7 @@ private const val ACCIDENTAL_STEP = 1.0
 private const val HEAD_WIDTH = 1.18f
 private const val STEM_WIDTH = 0.12f
 private const val BEAM_THICKNESS = 0.5f
-private val MEASURE_NUMBER_HEIGHT = 14.dp
+internal val MEASURE_NUMBER_HEIGHT = 14.dp
 
 // Diatonic positions of the key signature on the treble staff; the bass staff
 // reads the same shape two octaves lower.
@@ -97,7 +98,6 @@ fun SheetSystemRow(
             val index = system.firstMeasure + position
             val measure = measures[index]
             val ownHeader = if (position == 0) header else 0.0
-            val previous = measures.getOrNull(index - 1).takeIf { position > 0 }
             Box(
                 Modifier
                     .width(lineSpacing * (ownHeader + width).toFloat())
@@ -105,13 +105,7 @@ fun SheetSystemRow(
                     .clickable(role = Role.Button, onClickLabel = "Jouer la mesure ${index + 1}") { onMeasureClick(index) },
             ) {
                 MeasureHighlight(index == playingMeasure, index == focusedMeasure, lineSpacing * ownHeader.toFloat())
-                MeasureCanvas(
-                    measure, system, lineSpacing, index + 1, ownHeader, key, meter.takeIf { first }, showDetails,
-                    showUpperShift = previous == null || previous.upperShift != measure.upperShift,
-                    showLowerShift = previous == null || previous.lowerShift != measure.lowerShift,
-                    finalBar = index == measures.lastIndex,
-                    next = measures.getOrNull(index + 1).takeIf { position < system.widths.lastIndex },
-                )
+                MeasureCanvas(measures, system, position, lineSpacing, key, meter, showDetails)
                 if (index == playingMeasure) {
                     val start = index * meter.beatsPerMeasure
                     Playhead(measure, lineSpacing, ownHeader) { playbackBeat.value - start }
@@ -155,61 +149,96 @@ private class NoteArea(private val measure: EngravedMeasure, header: Float, spac
 
 @Composable
 private fun MeasureCanvas(
-    measure: EngravedMeasure,
+    measures: List<EngravedMeasure>,
     system: StaffSystem,
+    position: Int,
     lineSpacing: Dp,
-    number: Int,
-    header: Double,
     key: KeySignature?,
-    meter: Meter?,
+    meter: Meter,
     showDetails: Boolean,
-    showUpperShift: Boolean,
-    showLowerShift: Boolean,
-    finalBar: Boolean,
-    next: EngravedMeasure?,
 ) {
     val textMeasurer = rememberTextMeasurer()
-    val lineColor = TextPrimary.copy(alpha = 0.22f)
-    val symbolColor = TextPrimary.copy(alpha = 0.62f)
-    val textColor = TextTertiary
-    val handColors = listOf(CyanMelody, PinkChords)
+    val ink = ScoreInk(
+        staffLine = TextPrimary.copy(alpha = 0.22f),
+        ledgerLine = TextPrimary.copy(alpha = 0.5f),
+        symbol = TextPrimary.copy(alpha = 0.62f),
+        bar = TextPrimary.copy(alpha = 0.34f),
+        text = TextTertiary,
+        upper = CyanMelody,
+        lower = PinkChords,
+    )
     // Its own layer: highlights and the playhead do not repaint the notes.
     Canvas(Modifier.fillMaxSize().graphicsLayer()) {
-        val spacePx = lineSpacing.toPx()
-        val area = NoteArea(measure, header.toFloat(), spacePx, size.width)
-        // Where a note tied over the barline lands, on the same line of music.
-        val nextStartPx = next?.let { size.width + it.leftPadding.toFloat() * spacePx }
-        val upperPx = MEASURE_NUMBER_HEIGHT.toPx() + system.above.toFloat() * spacePx
-        val lowerPx = upperPx + (4 + system.gap.toFloat()) * spacePx
-        val bottomPx = lowerPx + 4 * spacePx
-        val numberStyle = TextStyle(color = textColor, fontSize = 10.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
-        drawText(textMeasurer, "$number", Offset(area.headerPx + 3.dp.toPx(), 0f), numberStyle)
-
-        listOf(measure.upper, measure.lower).forEachIndexed { staff, plan ->
-            val topPx = if (staff == 0) upperPx else lowerPx
-            for (line in 0..4) {
-                val y = topPx + line * spacePx
-                drawLine(lineColor, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
-            }
-            val painter = StaffPainter(this, plan, area, topPx, spacePx, handColors[staff], lineColor, nextStartPx)
-            if (header > 0) painter.drawHeader(key, meter, symbolColor)
-            val nextClef = if (staff == 0) measure.nextUpperClef else measure.nextLowerClef
-            if (nextClef != null) painter.drawClef(nextClef, size.width - 2.2f * spacePx, symbolColor, 0.7f)
-            val shift = if (staff == 0) measure.upperShift else measure.lowerShift
-            if (shift != 0 && if (staff == 0) showUpperShift else showLowerShift) {
-                val y = if (shift < 0) topPx - 1.2f * spacePx - 12.sp.toPx() else topPx + 5.2f * spacePx
-                drawText(textMeasurer, octaveLabel(shift), Offset(3.dp.toPx(), y), numberStyle.copy(color = symbolColor, fontFamily = null))
-            }
-            painter.drawNotes(showDetails)
-        }
-
-        // Barlines run through both staves; a line of music opens with a bracket.
-        if (header > 0) drawRect(symbolColor, Offset(0f, upperPx), Size(2.5.dp.toPx(), bottomPx - upperPx))
-        val barPx = if (finalBar) 4.dp.toPx() else 1.dp.toPx()
-        val barColor = TextPrimary.copy(alpha = 0.34f)
-        drawRect(barColor, Offset(size.width - barPx, upperPx), Size(barPx, bottomPx - upperPx))
-        if (finalBar) drawRect(barColor, Offset(size.width - barPx * 2, upperPx), Size(1.dp.toPx(), bottomPx - upperPx))
+        drawMeasure(measures, system, position, lineSpacing, key, meter, showDetails, ink, textMeasurer)
     }
+}
+
+/** Colours of the score: the theme's on screen, black on paper. */
+internal class ScoreInk(
+    val staffLine: Color,
+    val ledgerLine: Color,
+    val symbol: Color,
+    val bar: Color,
+    val text: Color,
+    val upper: Color,
+    val lower: Color,
+)
+
+/** Draws the measure at [position] of [system], filling the whole scope. */
+internal fun DrawScope.drawMeasure(
+    measures: List<EngravedMeasure>,
+    system: StaffSystem,
+    position: Int,
+    lineSpacing: Dp,
+    key: KeySignature?,
+    meter: Meter,
+    showDetails: Boolean,
+    ink: ScoreInk,
+    textMeasurer: TextMeasurer,
+) {
+    val index = system.firstMeasure + position
+    val measure = measures[index]
+    val previous = measures.getOrNull(index - 1).takeIf { position > 0 }
+    val next = measures.getOrNull(index + 1).takeIf { position < system.widths.lastIndex }
+    val finalBar = index == measures.lastIndex
+    val shownMeter = meter.takeIf { system.firstMeasure == 0 }
+    val header = if (position == 0) sheetHeaderWidth(key, shownMeter) else 0.0
+
+    val spacePx = lineSpacing.toPx()
+    val area = NoteArea(measure, header.toFloat(), spacePx, size.width)
+    // Where a note tied over the barline lands, on the same line of music.
+    val nextStartPx = next?.let { size.width + it.leftPadding.toFloat() * spacePx }
+    val upperPx = MEASURE_NUMBER_HEIGHT.toPx() + system.above.toFloat() * spacePx
+    val lowerPx = upperPx + (4 + system.gap.toFloat()) * spacePx
+    val bottomPx = lowerPx + 4 * spacePx
+    val numberStyle = TextStyle(color = ink.text, fontSize = 10.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+    drawText(textMeasurer, "${index + 1}", Offset(area.headerPx + 3.dp.toPx(), 0f), numberStyle)
+
+    listOf(measure.upper, measure.lower).forEachIndexed { staff, plan ->
+        val topPx = if (staff == 0) upperPx else lowerPx
+        for (line in 0..4) {
+            val y = topPx + line * spacePx
+            drawLine(ink.staffLine, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+        }
+        val color = if (staff == 0) ink.upper else ink.lower
+        val painter = StaffPainter(this, plan, area, topPx, spacePx, color, ink.ledgerLine, nextStartPx)
+        if (header > 0) painter.drawHeader(key, shownMeter, ink.symbol)
+        val nextClef = if (staff == 0) measure.nextUpperClef else measure.nextLowerClef
+        if (nextClef != null) painter.drawClef(nextClef, size.width - 2.2f * spacePx, ink.symbol, 0.7f)
+        val shift = if (staff == 0) measure.upperShift else measure.lowerShift
+        val previousShift = if (staff == 0) previous?.upperShift else previous?.lowerShift
+        if (shift != 0 && shift != previousShift) {
+            val y = if (shift < 0) topPx - 1.2f * spacePx - 12.sp.toPx() else topPx + 5.2f * spacePx
+            drawText(textMeasurer, octaveLabel(shift), Offset(3.dp.toPx(), y), numberStyle.copy(color = ink.symbol, fontFamily = null))
+        }
+        painter.drawNotes(showDetails)
+    }
+
+    // Barlines run through both staves; a line of music opens with a bracket.
+    if (header > 0) drawRect(ink.symbol, Offset(0f, upperPx), Size(2.5.dp.toPx(), bottomPx - upperPx))
+    val barPx = if (finalBar) 4.dp.toPx() else 1.dp.toPx()
+    drawRect(ink.bar, Offset(size.width - barPx, upperPx), Size(barPx, bottomPx - upperPx))
+    if (finalBar) drawRect(ink.bar, Offset(size.width - barPx * 2, upperPx), Size(1.dp.toPx(), bottomPx - upperPx))
 }
 
 private fun octaveLabel(shift: Int) = when {
@@ -227,7 +256,7 @@ private class StaffPainter(
     private val topPx: Float,
     private val spacePx: Float,
     private val color: Color,
-    private val lineColor: Color,
+    private val ledgerColor: Color,
     private val nextStartPx: Float?,
 ) {
     private val twoVoices = plan.stems.any { it.voice > 0 }
@@ -291,7 +320,7 @@ private class StaffPainter(
         for ((line, reach) in lines) {
             val overhang = HEAD_WIDTH * 0.85f * spacePx
             scope.drawLine(
-                lineColor.copy(alpha = 0.5f), Offset(reach.start - overhang, yPx(line.toDouble())),
+                ledgerColor, Offset(reach.start - overhang, yPx(line.toDouble())),
                 Offset(reach.endInclusive + overhang, yPx(line.toDouble())), spacePx * 0.13f,
             )
         }

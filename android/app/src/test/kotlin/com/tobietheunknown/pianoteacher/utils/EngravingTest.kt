@@ -118,6 +118,16 @@ class EngravingTest {
         assertEquals(listOf(4, 2, 1), lines(4))
     }
 
+    @Test fun singleFlaggedNotesCrowdALineButBeamedOnesDoNot() {
+        // Measure 45: dotted eighths and tied sixteenths in both hands.
+        fun dotted(from: Double, pitch: Int) = listOf(0.0, 2.0).flatMap { chord(from + it, 0.75, pitch) + chord(from + it + 0.75, 1.25, pitch - 2) }
+        val beamed = hand(0.25, List(64) { 67 + it % 5 })
+        val measures = engrave(beamed + dotted(16.0, 81) + hand(1.0, List(12) { 67 }, 20.0), dotted(16.0, 43), 8)
+        assertEquals(listOf(4), measures.indices.filter { measures[it].isCrowded(4.0) })
+        val lines = breakIntoSystems(measures, 200.0, 8.0, 5.0, 4, fourAllowed = { !it.isCrowded(4.0) })
+        assertEquals(listOf(4, 2, 2), lines.map { it.widths.size })
+    }
+
     @Test fun positionsFollowTime() {
         val spacing = engrave(hand(0.25, List(8) { 67 + it }) + chord(2.0, 2.0, 74), emptyList()).single().spacing
         val positions = (0..80).map { spacing.position(it / 20.0) }

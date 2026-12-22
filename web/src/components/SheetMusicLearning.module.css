@@ -106,6 +106,19 @@
   color: var(--accent-hover);
 }
 
+.exportPdf {
+  min-height: 30px;
+  padding: 4px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.exportError { color: var(--error); font-size: 12px; }
+
 .viewToggle {
   min-height: 30px;
   margin-left: auto;

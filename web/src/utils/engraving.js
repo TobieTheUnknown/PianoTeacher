@@ -347,6 +347,31 @@ export function chooseClefs(noteLists, defaultClef, useFlats = false) {
     return out;
 }
 
+/** Staff spaces a measure needs to stay readable. */
+export function readableWidth(plan) {
+    const busiest = Math.max(1, ...plan.map((staff) => new Set(staff.chords.map((c) => c.start)).size));
+    return busiest * 1.45 + 2;
+}
+
+/**
+ * One line of the score: measures [from, to) of `engraved`, a list of
+ * `{ number, clefs, plan }`, with the vertical layout they share (see layoutSystem for `spacing`).
+ */
+export function buildSystem(engraved, from, to, spacing) {
+    const items = engraved.slice(from, to);
+    return {
+        layout: layoutSystem(items.map((item) => item.plan), spacing),
+        items: items.map((item, k) => ({
+            ...item,
+            // Announce a clef change at the end of the previous measure.
+            nextClefs: item.clefs.map((clef, staff) => {
+                const next = engraved[from + k + 1]?.clefs[staff];
+                return next && next !== clef ? next : null;
+            }),
+        })),
+    };
+}
+
 /**
  * Vertical layout shared by the measures of a system: the staves move apart
  * just enough that notes, stems and beams of one never reach the other.
