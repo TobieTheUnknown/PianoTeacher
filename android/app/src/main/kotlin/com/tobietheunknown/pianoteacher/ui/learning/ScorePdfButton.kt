@@ -71,7 +71,7 @@ internal fun ScorePdfButton(song: Song, score: List<EngravedMeasure>, key: KeySi
     }
 }
 
-private fun savePdf(context: Context, uri: Uri, song: Song, score: List<EngravedMeasure>, key: KeySignature?): Boolean = try {
+private suspend fun savePdf(context: Context, uri: Uri, song: Song, score: List<EngravedMeasure>, key: KeySignature?): Boolean = try {
     val output = context.contentResolver.openOutputStream(uri) ?: throw IOException("No stream for the chosen file")
     output.use { writeScorePdf(context, song, score, key, it) }
     true
