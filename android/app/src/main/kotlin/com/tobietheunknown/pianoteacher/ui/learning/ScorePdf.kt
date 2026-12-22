@@ -28,6 +28,8 @@ import com.tobietheunknown.pianoteacher.utils.StaffSystem
 import com.tobietheunknown.pianoteacher.utils.breakIntoSystems
 import com.tobietheunknown.pianoteacher.utils.paginate
 import java.io.OutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /*
  * The score on A4 pages. It is drawn by the same code as on screen, straight
@@ -59,8 +61,12 @@ private val PAPER_INK = ScoreInk(
     lower = Color.Black,
 )
 
-/** Writes [score] as a PDF. Safe to call off the main thread. */
-fun writeScorePdf(context: Context, song: Song, score: List<EngravedMeasure>, key: KeySignature?, output: OutputStream) {
+/**
+ * Writes [score] as a PDF. The pages are drawn on the main thread, one at a time:
+ * Compose draws all text through one shared canvas, so text drawn elsewhere could
+ * swap places with the text of the screen.
+ */
+suspend fun writeScorePdf(context: Context, song: Song, score: List<EngravedMeasure>, key: KeySignature?, output: OutputStream) {
     val meter = song.meter
     val systems = breakIntoSystems(
         score,
@@ -73,42 +79,44 @@ fun writeScorePdf(context: Context, song: Song, score: List<EngravedMeasure>, ke
         fourAllowed = { !it.isCrowded(meter.beatsPerMeasure) },
     )
     val textMeasurer = TextMeasurer(createFontFamilyResolver(context), DENSITY, LayoutDirection.Ltr)
-    val heading = Heading(textMeasurer, song)
+    val heading = withContext(Dispatchers.Main) { Heading(textMeasurer, song) }
     val pageHeight = PAGE_HEIGHT - 2 * MARGIN - FOOTER
     val pages = paginate(systems.map(::systemHeight), pageHeight - heading.height, pageHeight, SYSTEM_GAP)
 
     val document = PdfDocument()
     try {
         pages.forEachIndexed { index, lines ->
-            val page = document.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, index + 1).create())
-            val pageSize = Size(PAGE_WIDTH.toFloat(), PAGE_HEIGHT.toFloat())
-            CanvasDrawScope().draw(DENSITY, LayoutDirection.Ltr, Canvas(page.canvas), pageSize) {
-                var top = MARGIN
-                if (index == 0) {
-                    heading.draw(this)
-                    top += heading.height
-                }
-                for (line in lines) {
-                    val system = systems[line]
-                    var left = MARGIN
-                    system.widths.forEachIndexed { position, spaces ->
-                        val header = if (position == 0) sheetHeaderWidth(key, meter.takeIf { system.firstMeasure == 0 }) else 0.0
-                        val width = (header + spaces).toFloat() * STAFF_SPACE
-                        inset(left, top, size.width - left - width, size.height - top - systemHeight(system)) {
-                            drawMeasure(score, system, position, LINE_SPACING, key, meter, showDetails = true, PAPER_INK, textMeasurer)
-                        }
-                        left += width
+            withContext(Dispatchers.Main) {
+                val page = document.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, index + 1).create())
+                val pageSize = Size(PAGE_WIDTH.toFloat(), PAGE_HEIGHT.toFloat())
+                CanvasDrawScope().draw(DENSITY, LayoutDirection.Ltr, Canvas(page.canvas), pageSize) {
+                    var top = MARGIN
+                    if (index == 0) {
+                        heading.draw(this)
+                        top += heading.height
                     }
-                    top += systemHeight(system) + SYSTEM_GAP
+                    for (line in lines) {
+                        val system = systems[line]
+                        var left = MARGIN
+                        system.widths.forEachIndexed { position, spaces ->
+                            val header = if (position == 0) sheetHeaderWidth(key, meter.takeIf { system.firstMeasure == 0 }) else 0.0
+                            val width = (header + spaces).toFloat() * STAFF_SPACE
+                            inset(left, top, size.width - left - width, size.height - top - systemHeight(system)) {
+                                drawMeasure(score, system, position, LINE_SPACING, key, meter, showDetails = true, PAPER_INK, textMeasurer)
+                            }
+                            left += width
+                        }
+                        top += systemHeight(system) + SYSTEM_GAP
+                    }
+                    if (pages.size > 1) {
+                        val number = textMeasurer.line("${index + 1} / ${pages.size}", 9f, align = TextAlign.Center)
+                        drawText(number, PAPER_INK.text, Offset(MARGIN, PAGE_HEIGHT - MARGIN - number.size.height))
+                    }
                 }
-                if (pages.size > 1) {
-                    val number = textMeasurer.line("${index + 1} / ${pages.size}", 9f, align = TextAlign.Center)
-                    drawText(number, PAPER_INK.text, Offset(MARGIN, PAGE_HEIGHT - MARGIN - number.size.height))
-                }
+                document.finishPage(page)
             }
-            document.finishPage(page)
         }
-        document.writeTo(output)
+        withContext(Dispatchers.IO) { document.writeTo(output) }
     } finally {
         document.close()
     }
